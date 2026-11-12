@@ -13,6 +13,7 @@ import pytest
 
 from src.benchmark_ladder import (
     REQUIRED_RESULT_PATTERNS,
+    build_per_rung_diagnostics,
     find_latest_file,
     load_all_ladder_prerequisites,
     run_benchmark_ladder,
@@ -447,3 +448,59 @@ def test_per_rung_diagnostics(tmp_path: Path):
 
     assert diags["rung_b"]["test_size"] == 1803
     assert diags["rung_b"]["synthetic_fraction"] == 0.0
+
+
+def _diag_prereqs(counts: dict) -> dict:
+    """Minimal prerequisite dict for build_per_rung_diagnostics with given rung class counts."""
+    split_rep = {
+        "test_rows": 1803,
+        "test_class_counts": counts,
+        "synthetic_test_ratio": 0.0,
+    }
+    maj_rep = {"accuracy": 1533 / 1803, "recall_suspicious": 0.0}
+    rung = {"split_report": split_rep, "majority_baseline": maj_rep}
+    return {
+        "phase1_8_benchmark": {
+            "diagnostics": {
+                "test_rows": 3065,
+                "test_benign_rows": 1530,
+                "test_suspicious_rows": 1535,
+                "synthetic_test_ratio": 0.4,
+                "majority_class_accuracy": 0.5,
+            }
+        },
+        "phase2_0b_ladder": {"rungs": {"l1": rung, "b": rung}},
+    }
+
+
+@pytest.mark.parametrize(
+    "counts",
+    [{"0": 1533, "1": 270}, {0: 1533, 1: 270}],
+    ids=["string_keys", "int_keys"],
+)
+def test_per_rung_diagnostics_accepts_string_and_int_class_keys(counts: dict) -> None:
+    """Class counts are read whether the keys are JSON strings or ints."""
+    diags = build_per_rung_diagnostics(_diag_prereqs(counts))
+    assert diags["rung_b"]["test_class_counts"] == {0: 1533, 1: 270}
+    assert diags["rung_l1"]["prevalence"] == pytest.approx(270 / 1803)
+
+
+def test_per_rung_diagnostics_missing_counts_raise() -> None:
+    """Missing counts or fields raise a clear ValueError instead of using literals."""
+    with pytest.raises(ValueError, match="label 1"):
+        build_per_rung_diagnostics(_diag_prereqs({"0": 1533}))
+
+    prereqs = _diag_prereqs({"0": 1533, "1": 270})
+    del prereqs["phase2_0b_ladder"]["rungs"]["b"]["split_report"]["test_class_counts"]
+    with pytest.raises(ValueError, match="test_class_counts"):
+        build_per_rung_diagnostics(prereqs)
+
+    prereqs = _diag_prereqs({"0": 1533, "1": 270})
+    prereqs["phase2_0b_ladder"]["rungs"] = {}
+    with pytest.raises(ValueError, match="test_rows"):
+        build_per_rung_diagnostics(prereqs)
+
+    prereqs = _diag_prereqs({"0": 1533, "1": 270})
+    del prereqs["phase1_8_benchmark"]["diagnostics"]["test_rows"]
+    with pytest.raises(ValueError, match="test_rows"):
+        build_per_rung_diagnostics(prereqs)

@@ -55,9 +55,88 @@ from src.preprocess import (
 from src.pso import compute_pso_cache_hash
 
 
+def validate_feature_list(
+    features: list[str],
+    available_columns: list[str],
+    cfg: dict[str, Any],
+) -> list[str]:
+    """Validate an explicit feature list against the available columns.
+
+    Used for custom feature subsets (for example the token-proxy diagnostic).
+    Each feature must exist in the scaled feature matrix and must not be an
+    identifier or label column (Algorithm 6 forbids both as model inputs).
+
+    Args:
+        features: Requested feature column names (normalised names).
+        available_columns: Columns present in the scaled feature matrix.
+        cfg: Configuration dictionary (provides id and label columns).
+
+    Returns:
+        The validated feature list as a new list, order preserved.
+
+    Raises:
+        ValueError: If the list is empty, contains duplicates, an unknown
+            column, or a forbidden identifier or label column.
+    """
+    if not features:
+        raise ValueError("Custom feature list is empty.")
+    if len(set(features)) != len(features):
+        raise ValueError("Custom feature list contains duplicate columns.")
+
+    data_cfg = cfg.get("data", {})
+    forbidden = {normalise_column_name(c) for c in data_cfg.get("id_columns", [])}
+    raw_label = data_cfg.get("label_column")
+    if raw_label:
+        forbidden.add(normalise_column_name(raw_label))
+
+    available = set(available_columns)
+    for feat in features:
+        if normalise_column_name(feat) in forbidden:
+            raise ValueError(
+                f"Forbidden identifier or label column '{feat}' in custom feature list."
+            )
+        if feat not in available:
+            raise ValueError(
+                f"Custom feature '{feat}' not found in the scaled feature matrix."
+            )
+    return list(features)
+
+
+def prepare_scaled_matrix(
+    cfg: dict[str, Any],
+) -> tuple[pd.DataFrame, pd.Series, dict[str, Any]]:
+    """Load, clean, token-encode and z-score the full dataset (Algorithm 6 Steps 1-3).
+
+    This is the matrix PSO runs on in Pipeline A (all cleaned accounts, before
+    SMOTE and the split). Exposed so diagnostics can run PSO on the identical
+    matrix with some columns removed.
+
+    Args:
+        cfg: Configuration dictionary.
+
+    Returns:
+        Tuple of (X_scaled, y_clean, clean_report).
+    """
+    df, _ = load_raw(cfg)
+    X_raw, y_raw, meta_raw = split_columns(df, cfg)
+
+    X_clean, y_clean, _meta_clean, clean_report = clean_missing(
+        X_raw, y_raw, meta_raw, cfg
+    )
+
+    cat_cols = cfg.get("data", {}).get("categorical_columns", [])
+    encoder = TokenFrequencyEncoder(columns=cat_cols)
+    X_enc = encoder.fit_transform(X_clean)
+
+    scaler = fit_scaler(X_enc)
+    X_scaled = apply_scaler(scaler, X_enc)
+    return X_scaled, y_clean, clean_report
+
+
 def build_pipeline_a_data(
     cfg: dict[str, Any],
     feature_set: str = "pso",
+    features: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build deterministic train and test datasets for Pipeline A.
 
@@ -67,6 +146,9 @@ def build_pipeline_a_data(
     Args:
         cfg: Configuration dictionary.
         feature_set: Name of feature set to extract ('pso' or 'table2').
+        features: Optional explicit feature list. When non-empty it overrides
+            ``feature_set`` (the PSO cache is not read), each name is validated
+            by ``validate_feature_list`` and ``feature_set_name`` is "custom".
 
     Returns:
         dict containing:
@@ -85,27 +167,17 @@ def build_pipeline_a_data(
         FileNotFoundError: If PSO cache is missing when feature_set='pso'.
         ValueError: If cache hash mismatches or forbidden ID columns are detected.
     """
-    # 1. Load raw data and split columns
-    df, _ = load_raw(cfg)
-    X_raw, y_raw, meta_raw = split_columns(df, cfg)
-
-    # 2. Clean missing numeric values
-    X_clean, y_clean, _meta_clean, clean_report = clean_missing(
-        X_raw, y_raw, meta_raw, cfg
-    )
-
-    # 3. Categorical token encoding
-    cat_cols = cfg.get("data", {}).get("categorical_columns", [])
-    encoder = TokenFrequencyEncoder(columns=cat_cols)
-    X_enc = encoder.fit_transform(X_clean)
-
-    # 4. Fit and apply z-score scaler
-    scaler = fit_scaler(X_enc)
-    X_scaled = apply_scaler(scaler, X_enc)
+    # 1-4. Load, clean, encode and z-score the full dataset
+    X_scaled, y_clean, clean_report = prepare_scaled_matrix(cfg)
 
     # 5. Resolve feature set
     norm_set = feature_set.strip().lower()
-    if norm_set == "pso":
+    if features:
+        selected_features = validate_feature_list(
+            list(features), list(X_scaled.columns), cfg
+        )
+        norm_set = "custom"
+    elif norm_set == "pso":
         cache_path = (
             Path(cfg.get("paths", {}).get("results", "results/"))
             / "cache"
@@ -243,8 +315,8 @@ def run_pipeline_a_defaults(cfg: dict[str, Any]) -> dict[str, Any]:
             deltas: dict[str, float] = {}
             paper_model = paper_defaults.get(m_name, {})
             if paper_model:
-                for k in ["accuracy", "precision", "recall", "f1"]:
-                    if k in paper_model:
+                for k in ["accuracy", "precision", "recall", "f1", "mae"]:
+                    if k in paper_model and metrics.get(k) is not None:
                         deltas[k] = float(metrics[k] - paper_model[k])
                 if "auc" in paper_model and metrics["roc_auc"] is not None:
                     deltas["auc"] = float(metrics["roc_auc"] - paper_model["auc"])

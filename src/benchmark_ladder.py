@@ -82,6 +82,77 @@ def load_all_ladder_prerequisites(
     return data, paths
 
 
+def _require_field(source: dict[str, Any], key: str, where: str) -> Any:
+    """Return ``source[key]`` or raise a clear error when it is absent.
+
+    Args:
+        source: Parsed JSON section.
+        key: Required field name.
+        where: Human-readable location used in the error message.
+
+    Raises:
+        ValueError: If the field is missing.
+    """
+    if key not in source or source[key] is None:
+        raise ValueError(f"Required field '{key}' missing from {where}.")
+    return source[key]
+
+
+def _read_class_counts(counts: dict[Any, Any], where: str) -> tuple[int, int]:
+    """Read (benign, suspicious) counts whose keys may be ints or JSON strings.
+
+    Args:
+        counts: Mapping such as ``{"0": 1533, "1": 270}`` or ``{0: 1533, 1: 270}``.
+        where: Human-readable location used in the error message.
+
+    Returns:
+        Tuple of (benign count, suspicious count).
+
+    Raises:
+        ValueError: If either class is missing.
+    """
+    values: list[int] = []
+    for label in (0, 1):
+        for key in (str(label), label):
+            if key in counts:
+                values.append(int(counts[key]))
+                break
+        else:
+            raise ValueError(f"Class count for label {label} missing from {where}.")
+    return values[0], values[1]
+
+
+def _rung_stats(
+    name: str,
+    split_rep: dict[str, Any],
+    majority: dict[str, Any],
+) -> tuple[int, int, int, float, float, float]:
+    """Extract required test-set statistics for a Pipeline B ladder rung.
+
+    Args:
+        name: Rung label for error messages.
+        split_rep: Rung split report (Phase 2.0b).
+        majority: Rung majority-baseline report.
+
+    Returns:
+        Tuple of (test_rows, benign, suspicious, synthetic_ratio,
+        majority_accuracy, majority_suspicious_recall).
+
+    Raises:
+        ValueError: If a required field is missing.
+    """
+    where_split = f"{name} split_report"
+    where_maj = f"{name} majority_baseline"
+    test_n = int(_require_field(split_rep, "test_rows", where_split))
+    benign, susp = _read_class_counts(
+        _require_field(split_rep, "test_class_counts", where_split), where_split
+    )
+    syn_ratio = float(_require_field(split_rep, "synthetic_test_ratio", where_split))
+    maj_acc = float(_require_field(majority, "accuracy", where_maj))
+    maj_rec = float(_require_field(majority, "recall_suspicious", where_maj))
+    return test_n, benign, susp, syn_ratio, maj_acc, maj_rec
+
+
 def build_per_rung_diagnostics(prereqs: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Extract and compute dataset diagnostics across rungs (A, L1, B).
 
@@ -90,6 +161,9 @@ def build_per_rung_diagnostics(prereqs: dict[str, Any]) -> dict[str, dict[str, A
 
     Returns:
         dict mapping rung name ('pipeline_a', 'rung_l1', 'rung_b') to diagnostic stats.
+
+    Raises:
+        ValueError: If a required diagnostic field or class count is missing.
     """
     p18_diag = prereqs["phase1_8_benchmark"].get("diagnostics", {})
     p20b_rungs = prereqs["phase2_0b_ladder"].get("rungs", {})
@@ -100,32 +174,23 @@ def build_per_rung_diagnostics(prereqs: dict[str, Any]) -> dict[str, dict[str, A
     b_split = p20b_rungs.get("b", {}).get("split_report", {})
     b_maj = p20b_rungs.get("b", {}).get("majority_baseline", {})
 
-    # Pipeline A
-    a_test_n = int(p18_diag.get("test_rows", 3065))
-    a_test_benign = int(p18_diag.get("test_benign_rows", 1530))
-    a_test_susp = int(p18_diag.get("test_suspicious_rows", 1535))
-    a_syn_ratio = float(p18_diag.get("synthetic_test_ratio", 1245 / 3065))
-    a_maj_acc = float(p18_diag.get("majority_class_accuracy", 1530 / 3065))
+    # Pipeline A (Phase 1.8 diagnostics)
+    a_test_n = int(_require_field(p18_diag, "test_rows", "phase1_8 diagnostics"))
+    a_test_benign = int(_require_field(p18_diag, "test_benign_rows", "phase1_8 diagnostics"))
+    a_test_susp = int(_require_field(p18_diag, "test_suspicious_rows", "phase1_8 diagnostics"))
+    a_syn_ratio = float(_require_field(p18_diag, "synthetic_test_ratio", "phase1_8 diagnostics"))
+    a_maj_acc = float(_require_field(p18_diag, "majority_class_accuracy", "phase1_8 diagnostics"))
     a_prev = float(a_test_susp / a_test_n) if a_test_n > 0 else 0.0
 
-    # Rung L1
-    l1_test_n = int(l1_split.get("test_rows", 1803))
-    l1_test_counts = l1_split.get("test_class_counts", {"0": 1533, "1": 270})
-    l1_test_benign = int(l1_test_counts.get("0", l1_test_counts.get(0, 1533)))
-    l1_test_susp = int(l1_test_counts.get("1", l1_test_counts.get(1, 270)))
-    l1_syn_ratio = float(l1_split.get("synthetic_test_ratio", 0.0))
-    l1_maj_acc = float(l1_maj.get("accuracy", 1533 / 1803))
-    l1_maj_rec = float(l1_maj.get("recall_suspicious", 0.0))
+    # Rung L1 and Rung B (Phase 2.0b split reports)
+    l1_test_n, l1_test_benign, l1_test_susp, l1_syn_ratio, l1_maj_acc, l1_maj_rec = (
+        _rung_stats("rung L1", l1_split, l1_maj)
+    )
     l1_prev = float(l1_test_susp / l1_test_n) if l1_test_n > 0 else 0.0
 
-    # Rung B
-    b_test_n = int(b_split.get("test_rows", 1803))
-    b_test_counts = b_split.get("test_class_counts", {"0": 1533, "1": 270})
-    b_test_benign = int(b_test_counts.get("0", b_test_counts.get(0, 1533)))
-    b_test_susp = int(b_test_counts.get("1", b_test_counts.get(1, 270)))
-    b_syn_ratio = float(b_split.get("synthetic_test_ratio", 0.0))
-    b_maj_acc = float(b_maj.get("accuracy", 1533 / 1803))
-    b_maj_rec = float(b_maj.get("recall_suspicious", 0.0))
+    b_test_n, b_test_benign, b_test_susp, b_syn_ratio, b_maj_acc, b_maj_rec = (
+        _rung_stats("rung B", b_split, b_maj)
+    )
     b_prev = float(b_test_susp / b_test_n) if b_test_n > 0 else 0.0
 
     return {

@@ -9,6 +9,8 @@ Provides:
 - Contradictory group detection (identical feature vectors with conflicting labels).
 - Train/test leakage overlap detection (test rows whose exact feature vector appears in train split).
 - XGBoost evaluation comparing full natural test set vs. strictly unseen test rows.
+- Token-proxy diagnostic: how much the ERC20 most-sent-token column, which nearly
+  reveals the label, contributes to Pipeline A and Pipeline B results.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import yaml
 from src.data import (
     TokenFrequencyEncoder,
     load_raw,
+    normalise_column_name,
     split_columns,
 )
 from src.evaluate import (
@@ -33,12 +36,23 @@ from src.evaluate import (
     majority_baseline,
     write_results,
 )
-from src.models import build_xgboost, fit_predict_scores
+from src.models import (
+    build_isolation_forest,
+    build_svm,
+    build_xgboost,
+    fit_predict_scores,
+)
+from src.pipeline_a import build_pipeline_a_data, prepare_scaled_matrix
 from src.pipeline_b import (
     build_pipeline_b_data,
+    evaluate_rung_models,
     get_pipeline_b_cfg,
 )
 from src.preprocess import clean_missing, split_stratified
+from src.pso import run_pso
+
+TOKEN_CATEGORIES = ("blank", "0", "missing", "other")
+SUMMARY_METRIC_KEYS = ("accuracy", "f1", "roc_auc", "pr_auc", "mcc")
 
 
 def compute_duplicate_diagnostics(
@@ -295,6 +309,280 @@ def run_duplicate_diagnostic(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def token_category(values: pd.Series) -> pd.Series:
+    """Classify raw token-column values into blank, "0", missing or other.
+
+    Works on the RAW (pre-encoding) column. "blank" is a present value that is
+    empty or whitespace-only; "missing" is NaN/None (an empty CSV cell or a
+    token literally named ``None`` parsed as NaN); "0" is the string zero.
+
+    Args:
+        values: Raw token-type column.
+
+    Returns:
+        Series of category labels from ``TOKEN_CATEGORIES``.
+    """
+
+    def _category(val: Any) -> str:
+        if pd.isna(val):
+            return "missing"
+        text = str(val).strip()
+        if text == "":
+            return "blank"
+        if text == "0":
+            return "0"
+        return "other"
+
+    return values.map(_category)
+
+
+def token_proxy_rule_predictions(values: pd.Series) -> np.ndarray:
+    """Predict "suspicious" iff the raw most-sent-token value is blank/whitespace.
+
+    Args:
+        values: Raw token-type column.
+
+    Returns:
+        Integer array (1 = suspicious, 0 = benign).
+    """
+    return (token_category(values) == "blank").to_numpy(dtype=int)
+
+
+def evaluate_token_proxy_rule(values: pd.Series, y: pd.Series) -> dict[str, Any]:
+    """Evaluate the single-column token rule and cross-tabulate category vs class.
+
+    Args:
+        values: Raw token-type column.
+        y: Binary labels aligned with ``values`` (0 = benign, 1 = suspicious).
+
+    Returns:
+        dict with ``n``, ``metrics`` (via ``compute_metrics``), the always-benign
+        ``majority_baseline`` and a ``crosstab`` mapping category to class counts.
+    """
+    y_arr = np.asarray(y, dtype=int)
+    y_pred = token_proxy_rule_predictions(values)
+    metrics = compute_metrics(y_true=y_arr, y_pred=y_pred, scores=y_pred.astype(float))
+    cats = token_category(values).to_numpy()
+    crosstab = {
+        cat: {
+            "0": int(((cats == cat) & (y_arr == 0)).sum()),
+            "1": int(((cats == cat) & (y_arr == 1)).sum()),
+        }
+        for cat in TOKEN_CATEGORIES
+    }
+    return {
+        "n": len(y_arr),
+        "metrics": metrics,
+        "majority_baseline": majority_baseline(y_arr),
+        "crosstab": crosstab,
+    }
+
+
+def evaluate_default_models_a(
+    data: dict[str, Any],
+    cfg: dict[str, Any],
+) -> dict[str, Any]:
+    """Fit default XGBoost, SVM and Isolation Forest on Pipeline A data.
+
+    Mirrors the model set and construction used by ``run_pipeline_a_defaults``.
+
+    Args:
+        data: Dict from ``build_pipeline_a_data``.
+        cfg: Configuration dictionary.
+
+    Returns:
+        dict with ``features``, ``n_features``, ``majority_baseline`` and
+        ``models`` (name -> {"metrics": ...}).
+    """
+    models = [
+        ("xgboost", build_xgboost(cfg=cfg)),
+        ("svm", build_svm(cfg=cfg)),
+        ("isolation_forest", build_isolation_forest(cfg=cfg)),
+    ]
+    out: dict[str, Any] = {}
+    for name, model in models:
+        y_pred, scores = fit_predict_scores(
+            name, model, data["X_train"], data["y_train"], data["X_test"]
+        )
+        out[name] = {
+            "metrics": compute_metrics(
+                y_true=data["y_test"], y_pred=y_pred, scores=scores
+            )
+        }
+    return {
+        "features": list(data["feature_names"]),
+        "n_features": len(data["feature_names"]),
+        "majority_baseline": majority_baseline(data["y_test"]),
+        "models": out,
+    }
+
+
+def format_token_proxy_summary(payload: dict[str, Any]) -> str:
+    """Render the token-proxy results as a fixed-width summary table.
+
+    Rows are variants (single-column rule and default models per pipeline
+    variant); columns are accuracy, F1 (suspicious), ROC-AUC, PR-AUC and MCC.
+
+    Args:
+        payload: Payload produced by ``run_token_proxy_diagnostic``.
+
+    Returns:
+        Multi-line string.
+    """
+
+    def _fmt(val: Any) -> str:
+        return f"{val:.4f}" if isinstance(val, (int, float)) else "N/A"
+
+    header = f"{'Variant':<58} | " + " | ".join(
+        f"{k:<8}" for k in ("accuracy", "f1", "roc_auc", "pr_auc", "mcc")
+    )
+    lines = [header, "-" * len(header)]
+
+    def _add(label: str, metrics: dict[str, Any]) -> None:
+        cells = " | ".join(f"{_fmt(metrics.get(k)):<8}" for k in SUMMARY_METRIC_KEYS)
+        lines.append(f"{label:<58} | {cells}")
+
+    for key, rule in payload["single_column_rule"].items():
+        _add(f"rule(blank->suspicious) [{key}]", rule["metrics"])
+    for pipeline in ("pipeline_a", "pipeline_b"):
+        for variant, vres in payload[pipeline].items():
+            for model, mres in vres["models"].items():
+                _add(f"{pipeline[-1].upper()} / {variant} / {model}", mres["metrics"])
+    return "\n".join(lines)
+
+
+def run_token_proxy_diagnostic(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Measure how much the ERC20 most-sent-token column drives the results.
+
+    Paper reference: Table A2 lists both token columns (most sent and most
+    received ERC20 token type) as features, whereas Table 2 (the 14 PSO-selected
+    features) selects neither. Our PSO selected the most-sent column in both
+    Pipeline A and Pipeline B, and that column nearly reveals the label: a blank
+    or whitespace-only raw value is always suspicious, while "0" or a missing
+    value is always benign. The pipelines keep the column; this diagnostic only
+    quantifies its impact.
+
+    Steps:
+    (a) Single-column rule (blank -> suspicious, else benign) on the RAW column:
+        Pipeline A cleaned data (all rows after ``clean_missing``) and Pipeline B's
+        natural stratified test split, plus the category-vs-class cross-tab.
+    (b) Pipeline A default XGBoost, SVM and Isolation Forest on (i) the cached PSO
+        features, (ii) those minus the proxy column, (iii) a fresh PSO run
+        (cache ``pso_pipeline_a_no_token.json``) with both token columns removed
+        from the candidate pool, run on the same cleaned, encoded, scaled data.
+    (c) Pipeline B default XGBoost, SVM, IF, CART and LOF on (i) current B,
+        (ii) B with the proxy dropped from the selected list, (iii) B with both
+        token columns excluded before PSO (cache ``pso_pipeline_b_no_token.json``).
+
+    The proxy column name comes from ``diagnostics.token_proxy_column`` and the
+    token columns from ``data.categorical_columns`` (both normalised).
+
+    Args:
+        cfg: Base configuration dictionary.
+
+    Returns:
+        dict with ``out_file``, ``payload`` and ``timings``.
+    """
+    t_start = time.time()
+    timings: dict[str, float] = {}
+
+    proxy_col = normalise_column_name(
+        cfg["diagnostics"]["token_proxy_column"]
+    )
+    token_cols = [
+        normalise_column_name(c) for c in cfg.get("data", {}).get("categorical_columns", [])
+    ]
+    cfg_b = get_pipeline_b_cfg(cfg)
+
+    # (a) Single-column rule on raw values
+    t0 = time.time()
+    df, _ = load_raw(cfg)
+    X_raw, y_raw, meta_raw = split_columns(df, cfg)
+    X_clean, y_clean, _meta, _rep = clean_missing(X_raw, y_raw, meta_raw, cfg)
+    _, X_test_raw_b, _, y_test_b = split_stratified(X_clean, y_clean, cfg_b)
+    rule = {
+        "pipeline_a_cleaned": evaluate_token_proxy_rule(X_clean[proxy_col], y_clean),
+        "pipeline_b_test": evaluate_token_proxy_rule(X_test_raw_b[proxy_col], y_test_b),
+    }
+    timings["single_column_rule"] = time.time() - t0
+
+    # (b) Pipeline A variants
+    pipeline_a: dict[str, Any] = {}
+    t0 = time.time()
+    data_cur = build_pipeline_a_data(cfg, feature_set="pso")
+    pipeline_a["current_pso"] = evaluate_default_models_a(data_cur, cfg)
+    cur_features = list(data_cur["feature_names"])
+    timings["a_current_pso"] = time.time() - t0
+
+    t0 = time.time()
+    minus_features = [f for f in cur_features if f != proxy_col]
+    data_minus = build_pipeline_a_data(cfg, features=minus_features)
+    pipeline_a["pso_minus_proxy"] = evaluate_default_models_a(data_minus, cfg)
+    pipeline_a["pso_minus_proxy"]["proxy_was_selected"] = proxy_col in cur_features
+    timings["a_pso_minus_proxy"] = time.time() - t0
+
+    t0 = time.time()
+    X_scaled, y_scaled, _ = prepare_scaled_matrix(cfg)
+    pso_a = run_pso(
+        X_scaled.drop(columns=token_cols), y_scaled, cfg, pipeline="pipeline_a_no_token"
+    )
+    data_rerun = build_pipeline_a_data(cfg, features=pso_a["selected_features"])
+    pipeline_a["pso_rerun_no_token"] = evaluate_default_models_a(data_rerun, cfg)
+    pipeline_a["pso_rerun_no_token"]["pso"] = {
+        "n_selected": pso_a["n_selected"],
+        "best_rmse": pso_a["best_rmse"],
+        "selected_features": pso_a["selected_features"],
+    }
+    timings["a_pso_rerun_no_token"] = time.time() - t0
+
+    # (c) Pipeline B variants
+    pipeline_b: dict[str, Any] = {}
+    b_variants = [
+        ("current_b", {}),
+        ("b_minus_proxy", {"drop_selected": [proxy_col]}),
+        (
+            "b_rerun_no_token",
+            {"exclude_columns": token_cols, "pso_pipeline": "pipeline_b_no_token"},
+        ),
+    ]
+    for name, kwargs in b_variants:
+        t0 = time.time()
+        b_data = build_pipeline_b_data(cfg, **kwargs)
+        rung, _timings = evaluate_rung_models(b_data, b_data["cfg_b"], f"token_proxy_{name}")
+        entry = {
+            "features": list(b_data["feature_names"]),
+            "n_features": len(b_data["feature_names"]),
+            "majority_baseline": rung["majority_baseline"],
+            "split_report": rung["split_report"],
+            "models": rung["models"],
+            "consistency_checks": rung["consistency_checks"],
+            "pso": b_data["pso_result"],
+        }
+        if name == "b_minus_proxy":
+            entry["dropped_selected"] = b_data["dropped_selected"]
+        if name == "b_rerun_no_token":
+            entry["excluded_columns"] = b_data["excluded_columns"]
+        pipeline_b[name] = entry
+        timings[f"b_{name}"] = time.time() - t0
+
+    timings["total"] = time.time() - t_start
+    payload = {
+        "token_proxy_column": proxy_col,
+        "token_columns": token_cols,
+        "single_column_rule": rule,
+        "pipeline_a": pipeline_a,
+        "pipeline_b": pipeline_b,
+    }
+    out_file = write_results(
+        phase="phase1_9",
+        name="token_proxy",
+        payload=payload,
+        cfg=cfg,
+        timings=timings,
+    )
+    return {"out_file": out_file, "payload": payload, "timings": timings}
+
+
 def print_diagnostic_summary(payload: dict[str, Any]) -> None:
     """Print readable console summary of duplicate diagnostics."""
     diag = payload["diagnostic_summary"]
@@ -377,9 +665,14 @@ if __name__ == "__main__":
         action="store_true",
         help="Run duplicate, contradiction, and train/test leakage diagnostic.",
     )
+    parser.add_argument(
+        "--token-proxy",
+        action="store_true",
+        help="Measure the impact of the ERC20 most-sent-token label-proxy column.",
+    )
     args = parser.parse_args()
 
-    if not args.duplicates:
+    if not args.duplicates and not args.token_proxy:
         parser.print_help()
         exit(0)
 
@@ -387,6 +680,13 @@ if __name__ == "__main__":
     with open(cfg_path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
-    res = run_duplicate_diagnostic(cfg)
-    print_diagnostic_summary(res["payload"])
-    print(f"\nDiagnostic results written to: {res['out_file']}")
+    if args.duplicates:
+        res = run_duplicate_diagnostic(cfg)
+        print_diagnostic_summary(res["payload"])
+        print(f"\nDiagnostic results written to: {res['out_file']}")
+
+    if args.token_proxy:
+        tp = run_token_proxy_diagnostic(cfg)
+        print("\n=== Token-proxy diagnostic ===")
+        print(format_token_proxy_summary(tp["payload"]))
+        print(f"\nDiagnostic results written to: {tp['out_file']}")

@@ -130,8 +130,8 @@ ga:
   indpb: 0.2            # assumption: gene-level mutation probability
   sigma_fraction: 0.1   # assumption: Gaussian mutation sigma is 10% of gene range
   blend_alpha: 0.5      # assumption: cxBlend alpha parameter
-  cv_folds: 3           # assumption: 3-fold stratified CV on train split
-  metric: "accuracy"    # paper 4.3
+  cv_folds: 5           # paper Section 5: stratified 5-fold cross-validation
+  metric: "accuracy"    # assumption: paper does not name the GA fitness metric
   smote_in_fold: false
   use_cache: true
   search_spaces:
@@ -174,6 +174,8 @@ ga:
       - name: n_estimators
         type: int
         bounds: [50, 300]
+diagnostics:
+  token_proxy_column: " ERC20 most sent token type"   # label-proxy column examined by --token-proxy
 paper_results:
   default:   # Table 8 (without GA, test N=3065)
     xgboost:
@@ -182,18 +184,21 @@ paper_results:
       recall: 0.98
       f1: 0.975
       auc: 0.97
+      mae: 0.03
     svm:
       accuracy: 0.744
       precision: 0.826
       recall: 0.713
       f1: 0.765
       auc: 0.71
+      mae: 0.26
     isolation_forest:
       accuracy: 0.694
       precision: 0.732
       recall: 0.683
       f1: 0.707
       auc: 0.53
+      mae: 0.30
   ga_params:   # Tables 5-7 (tuned hyperparameters from paper)
     xgboost:   # Table 5
       n_estimators: 79
