@@ -4,7 +4,7 @@ Reproduction, benchmark and extension of El-Attar et al., *"An Optimized Framewo
 
 To our knowledge, no open-source implementation of the complete framework exists. This is a replication, not a new method.
 
-**Status:** Phase 1 complete (tag `v1-baseline`, 2026-12-01, including the phase 1.9 rerun with the paper's 5-fold GA); Phase 2.0 complete; Phase 2.1 (profiling) done: a full Pipeline B run takes about 52 min, 97% of it GA, and SVM's GA alone is 59% (`results/phase2_1_profile_20261130_202132.md`).
+**Status:** Phase 1 complete (tag `v1-baseline`, 2026-12-01, including the phase 1.9 rerun with the paper's 5-fold GA); Phase 2.0 complete; Phase 2.1 (profiling) done: a full Pipeline B run takes about 52 min, 97% of it GA, and SVM's GA alone is 59% (`results/phase2_1_profile_20261130_202132.md`). Phase 2.2 (speed) done: GA 2.9x faster with identical results (`results/phase2_2_speed_check_20261130_214336.md`).
 
 ## Results
 
@@ -77,7 +77,7 @@ pip install -r requirements.txt
 
 ## Reproduction
 
-Run in order. Times are wall-clock on an 8-core Mac (2026-11-30 run); GA steps use 5-fold CV.
+Run in order. Times are wall-clock on an 8-core Mac (2026-11-30 run, serial GA); GA steps use 5-fold CV. Since Phase 2.2, GA runs in parallel and is 1.6-6.7x faster (all six GA runs: 102 min -> 36 min); see `docs/FINDINGS.md`.
 
 ```bash
 # Phase 1: Pipeline A
@@ -111,10 +111,14 @@ python -m src.benchmark_ladder                              # 16. ladder benchma
 
 # Phase 2.1: profile Pipeline B (no caches written)
 python -m src.profiling                                     # 17. ~5 min (reduced GA budget); --full adds ~50 min
+
+# Phase 2.2: check the parallel GA reproduces the serial results (no caches written)
+python -m src.speed_check                                   # 18. ~36 min: full-budget GA for A and B, all three models
 ```
 
 - **Caching:** PSO and GA results are cached in `results/cache/` keyed by a SHA-256 hash of configuration and data, and reused only on a matching hash (pass `--force` to recompute). The token diagnostic writes its own `pso_pipeline_{a,b}_no_token.json` caches and cannot overwrite the main PSO caches.
-- **Tests:** `pytest -q` (139 passed, 1 skipped). `RUN_SLOW_TESTS=1 pytest -q` also runs the slow real-data test.
+- **Tests:** `pytest -q` (150 passed, 1 skipped).
+- **Speed (Phase 2.2):** GA evaluates each generation in parallel (`ga.n_workers: 0` = all cores) and reuses repeated hyperparameter sets. Results are identical to serial runs. Set `n_workers: 1` for serial. `RUN_SLOW_TESTS=1 pytest -q` also runs the slow real-data test.
 
 ## Repo map
 

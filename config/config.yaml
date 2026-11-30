@@ -134,6 +134,8 @@ ga:
   metric: "accuracy"    # assumption: paper does not name the GA fitness metric
   smote_in_fold: false
   use_cache: true
+  n_workers: 0          # speed only (Phase 2.2): 0 = one worker per CPU core, 1 = serial; not in cache hash
+  reuse_duplicates: true  # speed only (Phase 2.2): reuse fitness of identical hyperparameters; not in cache hash
   search_spaces:
     xgboost:
       - name: n_estimators

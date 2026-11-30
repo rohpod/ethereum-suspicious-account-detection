@@ -25,7 +25,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 import pandas as pd
@@ -47,6 +47,25 @@ from src.models import (
 )
 from src.pipeline_a import build_pipeline_a_data
 from src.pso import hash_index
+
+# GA settings that change only speed, never results (Phase 2.2); excluded
+# from the GA cache hash so committed caches stay valid.
+SPEED_ONLY_GA_KEYS = ("n_workers", "reuse_duplicates")
+
+
+def resolve_n_workers(ga_cfg: dict[str, Any]) -> int:
+    """Number of GA worker processes from ``ga.n_workers``.
+
+    Missing means 1 (serial, the pre-2.2 behaviour); 0 or "auto" means one
+    worker per CPU core.
+    """
+    import os
+
+    value = ga_cfg.get("n_workers", 1)
+    if value in (0, "auto"):
+        return max(1, os.cpu_count() or 1)
+    return max(1, int(value))
+
 
 # Ensure DEAP creator classes are registered once safely
 if "FitnessMax" not in creator.__dict__:
@@ -112,7 +131,13 @@ def decode_individual(
 
 
 class GAFitness:
-    """Stratified K-fold cross-validated fitness evaluator on the train split only."""
+    """Stratified K-fold cross-validated fitness evaluator on the train split only.
+
+    Phase 2.2: the fold frames (and, with ``smote_in_fold``, the SMOTE-resampled
+    training folds) are built once in ``__init__`` instead of on every
+    evaluation. SMOTE output depends only on the fold and the seed, so fitness
+    values are identical to building them per evaluation.
+    """
 
     def __init__(
         self,
@@ -133,6 +158,10 @@ class GAFitness:
         ga_cfg = cfg.get("ga", {})
         self.cv_folds = int(ga_cfg.get("cv_folds", 3))
         self.metric = str(ga_cfg.get("metric", "accuracy")).strip().lower()
+        if self.metric not in {"accuracy", "f1_suspicious"}:
+            raise ValueError(
+                f"Unsupported GA metric '{self.metric}'. Expected 'accuracy' or 'f1_suspicious'."
+            )
         self.smote_in_fold = bool(ga_cfg.get("smote_in_fold", False))
         self.seed = int(cfg.get("seed", 42))
 
@@ -150,6 +179,34 @@ class GAFitness:
         )
         self.splits = list(skf.split(self.X_arr, self.y_arr))
 
+        t_smote_start = time.perf_counter()
+        self.folds: list[tuple[pd.DataFrame, pd.Series, pd.DataFrame, np.ndarray]] = [
+            self._build_fold(train_idx, val_idx) for train_idx, val_idx in self.splits
+        ]
+        # One-off fold preparation (including any SMOTE), reported by profiling.
+        self.setup_seconds = time.perf_counter() - t_smote_start
+
+    def _build_fold(
+        self, train_idx: np.ndarray, val_idx: np.ndarray
+    ) -> tuple[pd.DataFrame, pd.Series, pd.DataFrame, np.ndarray]:
+        X_tr = pd.DataFrame(self.X_arr[train_idx], columns=self.columns)
+        y_tr = pd.Series(self.y_arr[train_idx])
+        X_val = pd.DataFrame(self.X_arr[val_idx], columns=self.columns)
+        y_val = self.y_arr[val_idx]
+
+        if self.smote_in_fold:
+            # Small-minority guard
+            classes, counts = np.unique(np.asarray(y_tr, dtype=int), return_counts=True)
+            if len(classes) >= 2:
+                min_count = int(np.min(counts))
+                if min_count >= 2:
+                    k = self.k_neighbors
+                    if min_count <= k:
+                        k = min_count - 1
+                    smote = SMOTE(k_neighbors=k, random_state=self.seed)
+                    X_tr, y_tr = smote.fit_resample(X_tr, y_tr)
+        return X_tr, y_tr, X_val, y_val
+
     def _build_model(self, params: dict[str, Any]) -> Any:
         if self.model_name in {"xgboost", "xgb"}:
             return build_xgboost(params, self.cfg)
@@ -160,48 +217,29 @@ class GAFitness:
         else:
             raise ValueError(f"Unsupported model name '{self.model_name}'.")
 
-    def __call__(self, individual: list[float]) -> tuple[float]:
-        """Evaluate stratified cross-validation mean performance.
+    def evaluate_params(
+        self, params: dict[str, Any], with_timing: bool = False
+    ) -> tuple[float, dict[str, float] | None]:
+        """Mean CV fitness of decoded hyperparameters.
 
         Args:
-            individual: List of continuous genes.
+            params: Decoded hyperparameters.
+            with_timing: If True, also return seconds spent in fit, predict,
+                score and other work, plus the total ("smote" is 0 because
+                resampling happens once in ``__init__``).
 
         Returns:
-            tuple of (mean_fitness,).
+            tuple of (mean_fitness, timing dict or None).
         """
-        self.eval_count += 1
-        params = decode_individual(individual, self.param_specs)
         timing = (
             {"smote": 0.0, "fit": 0.0, "predict": 0.0, "score": 0.0, "other": 0.0}
-            if self.timing_records is not None
+            if with_timing
             else None
         )
         t_eval_start = time.perf_counter()
 
         fold_scores: list[float] = []
-        for train_idx, val_idx in self.splits:
-            X_tr = pd.DataFrame(self.X_arr[train_idx], columns=self.columns)
-            y_tr = pd.Series(self.y_arr[train_idx])
-            X_val = pd.DataFrame(self.X_arr[val_idx], columns=self.columns)
-            y_val = self.y_arr[val_idx]
-
-            t_smote_start = time.perf_counter()
-            if self.smote_in_fold:
-                # Small-minority guard
-                y_arr_fold = np.asarray(y_tr, dtype=int)
-                classes, counts = np.unique(y_arr_fold, return_counts=True)
-                if len(classes) >= 2:
-                    min_count = int(np.min(counts))
-                    if min_count >= 2:
-                        k = self.k_neighbors
-                        if min_count <= k:
-                            k = min_count - 1
-                        smote = SMOTE(k_neighbors=k, random_state=self.seed)
-                        X_tr, y_tr = smote.fit_resample(X_tr, y_tr)
-
-            if timing is not None:
-                timing["smote"] += time.perf_counter() - t_smote_start
-
+        for X_tr, y_tr, X_val, y_val in self.folds:
             model = self._build_model(params)
             fold_t: dict[str, float] | None = {} if timing is not None else None
             y_pred, _ = fit_predict_scores(
@@ -211,12 +249,8 @@ class GAFitness:
 
             if self.metric == "f1_suspicious":
                 score = float(f1_score(y_val, y_pred, pos_label=1, zero_division=0.0))
-            elif self.metric == "accuracy":
-                score = float(np.mean(y_pred == y_val))
             else:
-                raise ValueError(
-                    f"Unsupported GA metric '{self.metric}'. Expected 'accuracy' or 'f1_suspicious'."
-                )
+                score = float(np.mean(y_pred == y_val))
             fold_scores.append(score)
             if timing is not None and fold_t is not None:
                 timing["fit"] += fold_t["fit"]
@@ -233,17 +267,148 @@ class GAFitness:
                 f"Fitness must be positive for roulette selection; got {mean_score}."
             )
 
-        if timing is not None and self.timing_records is not None:
+        if timing is not None:
             total = time.perf_counter() - t_eval_start
             timing["other"] = max(
-                0.0, total - timing["smote"] - timing["fit"] - timing["predict"] - timing["score"]
+                0.0, total - timing["fit"] - timing["predict"] - timing["score"]
             )
+            timing["total"] = total
+        return mean_score, timing
+
+    def record(self, params: dict[str, Any], fitness: float, timing: dict[str, float] | None) -> None:
+        """Count one evaluation and keep its timing record when profiling."""
+        self.eval_count += 1
+        if timing is not None and self.timing_records is not None:
             self.timing_records.append(
-                {"eval": self.eval_count, "params": params, "fitness": mean_score,
-                 "total": total, **timing}
+                {"eval": self.eval_count, "params": params, "fitness": fitness, **timing}
             )
 
-        return (mean_score,)
+    def __call__(self, individual: list[float]) -> tuple[float]:
+        """Evaluate stratified cross-validation mean performance (serial path).
+
+        Args:
+            individual: List of continuous genes.
+
+        Returns:
+            tuple of (mean_fitness,).
+        """
+        params = decode_individual(individual, self.param_specs)
+        score, timing = self.evaluate_params(params, with_timing=self.timing_records is not None)
+        self.record(params, score, timing)
+        return (score,)
+
+
+# ---------------------------------------------------------------------------
+# Phase 2.2: batch evaluation (parallel workers, duplicate reuse)
+# ---------------------------------------------------------------------------
+
+_WORKER_FITNESS: GAFitness | None = None
+_WORKER_THREAD_LIMIT: Any = None
+
+
+def _init_worker(fitness: GAFitness) -> None:
+    """Process-pool initializer: hold the fitness object, one thread per fit.
+
+    Each worker limits native thread pools (BLAS/OpenMP) to one thread and
+    runs XGBoost with ``n_jobs=1`` so N workers use N cores, not N x cores.
+    """
+    global _WORKER_FITNESS, _WORKER_THREAD_LIMIT
+    from threadpoolctl import threadpool_limits
+
+    _WORKER_THREAD_LIMIT = threadpool_limits(limits=1)
+    cfg = copy.deepcopy(fitness.cfg)
+    cfg.setdefault("models", {}).setdefault("xgboost", {})["n_jobs"] = 1
+    fitness.cfg = cfg
+    _WORKER_FITNESS = fitness
+
+
+def _worker_evaluate(
+    params: dict[str, Any], with_timing: bool
+) -> tuple[float, dict[str, float] | None]:
+    assert _WORKER_FITNESS is not None, "worker not initialised"
+    return _WORKER_FITNESS.evaluate_params(params, with_timing=with_timing)
+
+
+class BatchEvaluator:
+    """DEAP ``map`` replacement that evaluates a generation as one batch.
+
+    - ``reuse_duplicates``: a decoded hyperparameter set evaluated earlier in
+      this GA run gets its stored fitness back instead of new model fits.
+      Fitness is deterministic (fixed folds and seeds), so the value is the
+      same one a re-evaluation would give.
+    - ``n_workers`` > 1: the remaining evaluations run in a process pool.
+      Results return in input order, and evaluation draws nothing from DEAP's
+      random stream, so the GA's path is unchanged.
+
+    ``fitness.eval_count`` counts what DEAP requested (comparable with the
+    paper's Table 4); ``unique_evaluations`` counts model evaluations run.
+    """
+
+    def __init__(self, fitness: GAFitness, n_workers: int = 1, reuse_duplicates: bool = True) -> None:
+        self.fitness = fitness
+        self.n_workers = max(1, int(n_workers))
+        self.reuse_duplicates = reuse_duplicates
+        self.memo: dict[str, float] = {}
+        self.unique_evaluations = 0
+        self.executor: Any = None
+
+    def __enter__(self) -> Self:
+        if self.n_workers > 1:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            self.executor = ProcessPoolExecutor(
+                max_workers=self.n_workers,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_init_worker,
+                initargs=(self.fitness,),
+            )
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self.executor is not None:
+            self.executor.shutdown(wait=True, cancel_futures=True)
+            self.executor = None
+
+    def map(self, _func: Callable[..., Any], individuals: Any) -> list[tuple[float]]:
+        """Evaluate ``individuals`` (DEAP calls ``toolbox.map(evaluate, invalid)``)."""
+        individuals = list(individuals)
+        params_list = [decode_individual(ind, self.fitness.param_specs) for ind in individuals]
+        keys = [json.dumps(p, sort_keys=True) for p in params_list]
+
+        # Which positions need a real evaluation (first occurrence of each new key).
+        todo: list[int] = []
+        seen: set[str] = set()
+        for i, key in enumerate(keys):
+            if self.reuse_duplicates and (key in self.memo or key in seen):
+                continue
+            todo.append(i)
+            seen.add(key)
+
+        with_timing = self.fitness.timing_records is not None
+        jobs = [params_list[i] for i in todo]
+        if self.executor is not None and jobs:
+            outputs = list(self.executor.map(_worker_evaluate, jobs, [with_timing] * len(jobs)))
+        else:
+            outputs = [self.fitness.evaluate_params(p, with_timing=with_timing) for p in jobs]
+
+        computed: dict[int, float] = {}
+        for i, (score, timing) in zip(todo, outputs):
+            computed[i] = score
+            if self.reuse_duplicates:
+                self.memo[keys[i]] = score
+            if timing is not None and self.fitness.timing_records is not None:
+                self.fitness.timing_records.append(
+                    {"eval": len(self.fitness.timing_records) + 1, "params": params_list[i],
+                     "fitness": score, **timing}
+                )
+        self.unique_evaluations += len(todo)
+        self.fitness.eval_count += len(individuals)
+
+        return [
+            (computed[i],) if i in computed else (self.memo[keys[i]],)
+            for i in range(len(individuals))
+        ]
 
 
 def make_ga_fitness(
@@ -305,6 +470,9 @@ def compute_ga_cache_hash(
         Hex-encoded SHA-256 digest string.
     """
     ga_config = copy.deepcopy(ga_cfg)
+    # Phase 2.2: speed-only settings that do not change GA results.
+    for speed_key in SPEED_ONLY_GA_KEYS:
+        ga_config.pop(speed_key, None)
     if pipeline == "pipeline_a":
         if "smote_in_fold" in ga_config:
             del ga_config["smote_in_fold"]
@@ -439,6 +607,8 @@ def run_ga(
     fitness_fn = make_ga_fitness(
         model_name, X_train, y_train, param_specs, cfg, record_timing=record_timing
     )
+    n_workers = resolve_n_workers(ga_cfg)
+    reuse_duplicates = bool(ga_cfg.get("reuse_duplicates", True))
 
     bounds = [spec["bounds"] for spec in param_specs]
     sigmas = [sigma_frac * (b[1] - b[0]) for b in bounds]
@@ -474,18 +644,20 @@ def run_ga(
     stats.register("max", lambda vals: float(np.max(vals)))
     hof = tools.HallOfFame(1)
 
-    # 4. Run eaSimple
+    # 4. Run eaSimple; each generation is evaluated as one batch (Phase 2.2)
     pop = toolbox.population(n=pop_size)
-    pop, logbook = algorithms.eaSimple(
-        pop,
-        toolbox,
-        cxpb=cxpb,
-        mutpb=mutpb,
-        ngen=n_gen,
-        stats=stats,
-        halloffame=hof,
-        verbose=verbose,
-    )
+    with BatchEvaluator(fitness_fn, n_workers=n_workers, reuse_duplicates=reuse_duplicates) as evaluator:
+        toolbox.register("map", evaluator.map)
+        pop, logbook = algorithms.eaSimple(
+            pop,
+            toolbox,
+            cxpb=cxpb,
+            mutpb=mutpb,
+            ngen=n_gen,
+            stats=stats,
+            halloffame=hof,
+            verbose=verbose,
+        )
 
     t_end = time.time()
     elapsed = t_end - t_start
@@ -513,6 +685,10 @@ def run_ga(
         "best_fitness": best_fitness,
         "best_individual": best_ind,
         "evaluations": int(fitness_fn.eval_count),
+        "unique_evaluations": int(evaluator.unique_evaluations),
+        "n_workers": n_workers,
+        "reuse_duplicates": reuse_duplicates,
+        "fold_setup_seconds": float(fitness_fn.setup_seconds),
         "logbook": formatted_logbook,
         "elapsed_seconds": elapsed,
         "seed": seed,

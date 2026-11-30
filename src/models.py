@@ -72,6 +72,9 @@ def build_xgboost(
         "subsample": model_cfg.get("subsample", 1.0),
         "random_state": cfg.get("seed", 42),
     }
+    if model_cfg.get("n_jobs") is not None:
+        # Phase 2.2: GA worker processes pin XGBoost to one thread.
+        init_params["n_jobs"] = int(model_cfg["n_jobs"])
 
     if params:
         init_params.update(params)

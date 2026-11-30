@@ -64,7 +64,7 @@ def test_ga_timing_does_not_change_results(
     assert on["best_individual"] == off["best_individual"]
     assert on["best_fitness"] == off["best_fitness"]
     assert on["logbook"] == off["logbook"]
-    assert len(on["eval_timings"]) == on["evaluations"]
+    assert len(on["eval_timings"]) == on["unique_evaluations"] <= on["evaluations"]
     for rec in on["eval_timings"]:
         assert all(rec[c] >= 0.0 for c in EVAL_COMPONENTS)
         parts = sum(rec[c] for c in EVAL_COMPONENTS)
