@@ -118,10 +118,12 @@ def test_fold_wise_smote_validation_folds_untouched(
     # 2. GA GAFitness
     specs = base_cfg["ga"]["search_spaces"]["xgboost"]
     with patch("src.ga.SMOTE.fit_resample", autospec=True) as spy_ga_smote:
-        fitness_ga = make_ga_fitness("xgboost", X, y, specs, cfg_smote)
         def fake_resample(self_smote, x_in, y_in):
             return x_in, y_in
         spy_ga_smote.side_effect = fake_resample
+        # Phase 2.2: fold-wise SMOTE runs once per fold when the fitness is built.
+        fitness_ga = make_ga_fitness("xgboost", X, y, specs, cfg_smote)
+        assert spy_ga_smote.call_count == len(fitness_ga.splits)
         ind = [50, 0.5, 2.0, 0.8, 4, 1.0, 0.1]
         score_ga = fitness_ga(ind)
         assert spy_ga_smote.called

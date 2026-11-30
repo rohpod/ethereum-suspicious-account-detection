@@ -1,6 +1,14 @@
 # Phase 2.2: make GA faster without changing its results
 
-Status: **proposed, not started.** Written 2026-12-01 on branch `phase2.2-speed`, which starts from `phase2.1-profiling` (PR #14, not merged yet).
+Status: **done (2026-12-01).** Written 2026-12-01 on branch `phase2.2-speed`, which starts from `phase2.1-profiling` (PR #14). Results: `results/phase2_2_speed_check_20261130_214336.md` (and `.json`); findings in `docs/FINDINGS.md`, Phase 2.2 entry.
+
+## Outcome
+
+- **Same results:** all six full-budget GA runs (A and B; XGBoost, Isolation Forest, SVM) reproduced the 2026-11-30 serial results exactly: best hyperparameters, best CV fitness, evaluation count, test confusion matrix and metrics. The XGBoost one-thread risk did not occur.
+- **Less time:** 102.2 min -> 35.6 min for all six (2.9x). Per run: B XGBoost 6.7x, B Isolation Forest 3.4x, B SVM 3.4x, A XGBoost 3.4x, A Isolation Forest 1.6x, A SVM 2.5x. A full Pipeline B run drops from about 52 min to about 18 min.
+- **Below the estimate** for SVM and Isolation Forest (3-6x expected), because the M2's 4 efficiency cores are much slower and each generation waits for its slowest evaluation. 6 workers was slower than 8 for SVM (11.8 vs 9.0 min), so all cores is kept.
+- **Changed from the plan:** verification did not use `--force`. A new command, `python -m src.speed_check`, runs the full GA with per-evaluation timing, which bypasses the cache, so no cache file was rewritten (all 14 byte-identical). Its results are written as `phase2_2_speed_check_*`, leaving the 2026-11-30 files as the baseline.
+- Tests: 11 new (150 passed, 1 skipped).
 
 Reference: El-Attar et al., Cryptography 2025, 9, 63 (`docs/paper.pdf`). PLAN.md Phase 2. Measurements: `results/phase2_1_profile_20261130_202132.md`.
 

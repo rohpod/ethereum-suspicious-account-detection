@@ -405,6 +405,32 @@
   5. **CPU-to-wall ratio is not a measure of useful parallelism here.** Isolation Forest shows about 5 cores busy with DataFrame input, but runs in the same wall time as with a NumPy array (1 core). The extra CPU is overhead. SVM shows 1.8 and is effectively single-core, so running GA evaluations in parallel is the largest available speed-up.
   6. **Extrapolating from a reduced GA is unreliable** (XGBoost 12.7 vs 7.3 min measured, Isolation Forest 16.5 vs 12.0, SVM 74.7 vs 30.5). Phase 2.5 must compare full runs.
 
+## 2026-12-01: Phase 2.2 Faster GA with identical results
+
+- **What:** GA now evaluates each generation as one batch: in parallel worker processes (`ga.n_workers: 0`, one per core, XGBoost one thread per worker), reusing the fitness of hyperparameter sets already evaluated (`ga.reuse_duplicates: true`), with Pipeline B's fold-wise SMOTE done once per fold. Checked with `python -m src.speed_check` at the paper's full budget against the 2026-11-30 serial runs. Results: `results/phase2_2_speed_check_20261130_214336.{json,md}`. Plan: `docs/PHASE2_2_PLAN.md`.
+- **Why:** PLAN 2.2. Phase 2.1 measured GA at 97% of Pipeline B's time, with SVM evaluations effectively on one core. The paper fixes the GA budget (population 50, 20 generations, roulette; Section 4.3) and stratified 5-fold CV (Section 5); none of these changed.
+- **Number:** (Apple M2: 4 performance + 4 efficiency cores; 8 workers; nothing else running)
+
+  | Pipeline | Model | Before (serial) | After | Speed-up | Evaluations (unique) | Same result |
+  |---|---|---:|---:|---:|---:|---|
+  | B | XGBoost | 7.3 min | 1.1 min | 6.7x | 663 (629) | yes |
+  | B | Isolation Forest | 12.0 min | 3.5 min | 3.4x | 637 (576) | yes |
+  | B | SVM | 30.5 min | 9.0 min | 3.4x | 629 (543) | yes |
+  | A | XGBoost | 4.3 min | 1.3 min | 3.4x | 663 (632) | yes |
+  | A | Isolation Forest | 7.3 min | 4.5 min | 1.6x | 637 (571) | yes |
+  | A | SVM | 40.7 min | 16.2 min | 2.5x | 629 (531) | yes |
+  | | **All six GA runs** | **102.2 min** | **35.6 min** | **2.9x** | | |
+
+  - "Same result" means identical best hyperparameters, best CV fitness, evaluation count, test confusion matrix and test metrics (tolerance 1e-12). All six runs were identical; so were all six in an earlier run disturbed by the test suite running alongside.
+  - Duplicate reuse skipped 5-16% of evaluations (SVM: 86 of 629 on B, 98 of 629 on A).
+  - Fold-wise SMOTE once per fold: 0.02-0.05 s per GA run in B, instead of about 3,150 SMOTE runs.
+  - Pipeline B total: about 52 min before (Phase 2.1), about 16 min of GA plus about 2 min of PSO and data after.
+  - Worker count on B: Isolation Forest 3.0 / 2.9 / 3.5 min with 4 / 6 / 8 workers; SVM 11.8 / 9.0 min with 6 / 8 workers. All identical results. 8 workers (all cores) is kept.
+- **Surprise:**
+  1. **Running XGBoost on one thread per worker gave bit-identical results.** This was the main risk in the plan; it did not occur on any of the six runs.
+  2. **The speed-up is below the 3-6x estimate for SVM and Isolation Forest.** The M2 has 4 performance and 4 efficiency cores, so half the workers run on slower cores, and a generation finishes only when its slowest evaluation does. The slowest SVM evaluation took 44 s (B) and 71 s (A) inside a worker. Summed worker time also grows (B Isolation Forest: 24 min of evaluation work vs 12 min serial).
+  3. **Timing noise is large.** The same B Isolation Forest run took 2.5 min in the disturbed run and 3.5 min in the clean one. Differences under about 1 min per run are not meaningful.
+
 ## Paper inconsistencies status
 
 Audit of all 13 paper inconsistencies from PLAN.md Section 3 assessed against findings through Phase 2.0:
