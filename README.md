@@ -4,7 +4,7 @@ Reproduction, benchmark and extension of El-Attar et al., *"An Optimized Framewo
 
 To our knowledge, no open-source implementation of the complete framework exists. This is a replication, not a new method.
 
-**Status:** Phase 1 complete (tag `v1-baseline`, 2026-12-01, including the phase 1.9 rerun with the paper's 5-fold GA); Phase 2.0 complete; Phase 2.1 (profiling) done: a full Pipeline B run takes about 52 min, 97% of it GA, and SVM's GA alone is 59% (`results/phase2_1_profile_20261130_202132.md`). Phase 2.2 (speed) done: GA 2.9x faster with identical results (`results/phase2_2_speed_check_20261130_214336.md`).
+**Status:** Phase 1 complete (tag `v1-baseline`, 2026-12-01, including the phase 1.9 rerun with the paper's 5-fold GA); Phase 2.0 complete; Phase 2.1 (profiling) done: a full Pipeline B run takes about 52 min, 97% of it GA, and SVM's GA alone is 59% (`results/phase2_1_profile_20261130_202132.md`). Phase 2.2 (speed) done: GA 2.9x faster with identical results (`results/phase2_2_speed_check_20261130_214336.md`). Phase 2.3 (accuracy) planned in `docs/PHASE2_3_PLAN.md`.
 
 ## Results
 
