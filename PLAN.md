@@ -147,6 +147,13 @@ Goal: reproduce the paper as written (Pipeline A only) and set the baseline. No 
 
 Done when: table in `results/` (paper vs A), `FINDINGS.md` marks each Section 3 inconsistency as confirmed, not confirmed, or needs Pipeline B (Phase 2), tag `v1-baseline`.
 
+**Scope decisions (2026-12-01, deadline about 2026-12-04):**
+- **Headline:** Pipeline B without the two token columns; with-token results become one caveat line.
+- **Phase 2:** 2.3 and 2.5 are merged; 2.4 is a single XGBoost comparison (PSO+GA vs random search vs no feature selection, same budget).
+- **Phase 3:** only 3.3 (SHAP) and 3.5 (Isolation Forest as an anomaly scorer).
+- **Phase 4:** local Hardhat network only, no Sepolia.
+- **Phase 5:** a concise write-up.
+
 ### Phase 2: Leakage-safe pipeline, speed and accuracy
 Goal: build the leakage-safe Pipeline B, then make the pipeline faster and better, measured against the Pipeline B baseline.
 

@@ -431,6 +431,54 @@
   2. **The speed-up is below the 3-6x estimate for SVM and Isolation Forest.** The M2 has 4 performance and 4 efficiency cores, so half the workers run on slower cores, and a generation finishes only when its slowest evaluation does. The slowest SVM evaluation took 44 s (B) and 71 s (A) inside a worker. Summed worker time also grows (B Isolation Forest: 24 min of evaluation work vs 12 min serial).
   3. **Timing noise is large.** The same B Isolation Forest run took 2.5 min in the disturbed run and 3.5 min in the clean one. Differences under about 1 min per run are not meaningful.
 
+## 2026-12-01: Phase 2.3 Accuracy variants (Pipeline B without token columns)
+
+- **What:** `python -m src.accuracy` on the new headline feature set: Pipeline B without the two token columns (26 PSO features; test 1,533 benign / 270 suspicious). For each model:
+  - V0: SMOTE in each training fold, default decision rule (baseline);
+  - V1: class weights instead of SMOTE, with GA rerun;
+  - V2: V0 plus a threshold tuned on out-of-fold training scores;
+  - V3: V1 plus a tuned threshold.
+
+  The variant is chosen per model by inner-CV F1 on the training set only, under a rule fixed in the plan. Test results are reported for all variants, with 95% bootstrap intervals (2,000 resamples). Results: `results/phase2_3_accuracy_20261130_224910.{json,md}`. Plan: `docs/PHASE2_3_PLAN.md`.
+- **Why:** PLAN 2.3. The paper balances classes with SMOTE (Section 4.2.4) and uses default decision rules; these variants depart from it on purpose and are labelled "optimised".
+- **Number:** test F1, and the difference from V0 with its 95% interval:
+
+  | Model | V0 (baseline) | V1 class weights | V2 tuned threshold | V3 both | Chosen by CV |
+  |---|---:|---:|---:|---:|---|
+  | XGBoost | 0.9497 | 0.9392 (-0.011 [-0.029, +0.008]) | 0.9452 (-0.005 [-0.015, +0.005]) | 0.9444 (-0.005 [-0.023, +0.012]) | V1 |
+  | SVM | 0.8416 | 0.8435 (+0.002 [-0.011, +0.015]) | **0.8792 (+0.038 [+0.013, +0.063])** | 0.8644 (+0.023 [+0.005, +0.042]) | **V2** |
+  | Isolation Forest | 0.1267 | n/a | 0.2605 (flags every account) | n/a | V2 (degenerate) |
+
+  - XGBoost V0: 12 false alarms, 15 missed. SVM V0 to V2: false alarms 70 to 27, missed 23 to 37.
+  - Check: the V0 code path reproduces the committed with-token Pipeline B GA test metrics exactly.
+  - Without the token columns, the baseline drops from F1 0.9834 to 0.9497 (XGBoost) and from 0.9252 to 0.8416 (SVM).
+  - Run: 32 min (GA for no-token V0 and V1; SVM V0 alone 19 min).
+- **Surprise:**
+  1. **Nothing beats the plain XGBoost baseline.** Every XGBoost variant is within noise of V0. Cross-validation picked V1, which scored lower on test, but the gap's interval includes 0, so no variant is distinguishable from the baseline. The pre-registered choice stands and is reported as no gain.
+  2. **Threshold tuning helps SVM, and this is the only real gain.** It is the only change whose interval excludes 0. It trades recall for precision (0.779 to 0.896 precision, 0.915 to 0.863 recall).
+  3. **Isolation Forest's "improvement" is meaningless.** Its anomaly ranking is inverted (ROC-AUC below 0.5), so the F1-maximising threshold flags all 1,803 accounts (F1 = 0.26 from prevalence alone, MCC 0). Reported, not counted as a gain; Phase 3.5 would address orientation.
+  4. **Hyperparameters sit on search bounds without the token column.** SVM C = 100 (the upper bound) in V0 and V1; XGBoost V0 learning rate = 1.0 (upper bound); Isolation Forest contamination = 0.5 (upper bound). The bounds were chosen to contain the paper's tuned values, so better settings may lie outside them.
+
+## 2026-12-01: Phase 2.4 Ablation: PSO and GA do not earn their place
+
+- **What:** `python -m src.ablation`, XGBoost on Pipeline B without token columns. Two feature sets (PSO's 26 features vs all 45 candidates) crossed with three tuning methods (GA; random search with the same 663 evaluations; Table 5 defaults). All arms use the same stratified 5-fold CV with fold-wise SMOTE and F1 fitness. Results: `results/phase2_4_ablation_20261130_230059.{json,md}`.
+- **Why:** PLAN 2.4: "State plainly if PSO/GA do not win." The paper credits PSO (Section 4.2.3) and GA (Section 4.3) for its results, but never compares either with a simpler alternative at equal budget.
+- **Number:** test F1, with the difference from PSO + GA and its 95% bootstrap interval:
+
+  | Arm | Inner-CV F1 | Test F1 | vs PSO + GA |
+  |---|---:|---:|---:|
+  | PSO + GA (the paper's method) | 0.9336 | 0.9497 | - |
+  | PSO + random search | 0.9370 | 0.9536 | +0.004 [-0.009, +0.017] |
+  | PSO + defaults | 0.9339 | 0.9478 | -0.002 [-0.014, +0.010] |
+  | all features + GA | 0.9393 | 0.9575 | +0.008 [-0.007, +0.023] |
+  | all features + random search (best CV) | 0.9414 | 0.9575 | +0.008 [-0.008, +0.025] |
+  | all features + defaults | 0.9351 | 0.9610 | +0.011 [-0.002, +0.026] |
+
+- **Surprise:**
+  1. **Neither PSO nor GA wins.** No arm is distinguishable from PSO + GA on test, and both simpler choices are at least as good. Skipping feature selection is never worse; random search matches or beats GA at the same budget; untuned defaults on all features have the highest test F1.
+  2. **GA's best CV score (0.9336) is no better than the untuned defaults' (0.9339) on the same features.** GA starts from random settings and never evaluates the defaults, so 663 evaluations bought nothing here.
+  3. **The headline model is unchanged.** It stays as pre-registered in Phase 2.3 (PSO features, CV-chosen variant), but the write-up reports that a simpler pipeline does as well.
+
 ## Paper inconsistencies status
 
 Audit of all 13 paper inconsistencies from PLAN.md Section 3 assessed against findings through Phase 2.0:

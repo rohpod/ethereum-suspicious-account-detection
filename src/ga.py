@@ -130,6 +130,37 @@ def decode_individual(
     return params
 
 
+def class_weight_ratio(y: Any) -> float:
+    """Benign-to-suspicious count ratio of a label vector (XGBoost scale_pos_weight)."""
+    y_arr = np.asarray(y, dtype=int)
+    n_pos = int((y_arr == 1).sum())
+    n_neg = int((y_arr == 0).sum())
+    if n_pos == 0:
+        raise ValueError("No suspicious (class 1) rows to weight.")
+    return n_neg / n_pos
+
+
+def build_tuned_model(
+    model_name: str, params: dict[str, Any], cfg: dict[str, Any], weight_ratio: float | None = None
+) -> Any:
+    """Build a GA-tuned model; ``weight_ratio`` switches on class weighting (Phase 2.3).
+
+    XGBoost gets ``scale_pos_weight = weight_ratio``; SVM gets
+    ``class_weight="balanced"`` (sklearn computes the same ratio from the labels
+    it is fitted on). Isolation Forest ignores labels, so weighting does not apply.
+    """
+    name = model_name.strip().lower()
+    if name in {"xgboost", "xgb"}:
+        extra = {"scale_pos_weight": weight_ratio} if weight_ratio is not None else {}
+        return build_xgboost({**params, **extra}, cfg)
+    if name in {"svm", "svc"}:
+        extra = {"class_weight": "balanced"} if weight_ratio is not None else {}
+        return build_svm({**params, **extra}, cfg)
+    if name in {"isolation_forest", "if", "isoforest"}:
+        return build_isolation_forest(params, cfg)
+    raise ValueError(f"Unsupported model name '{model_name}'.")
+
+
 class GAFitness:
     """Stratified K-fold cross-validated fitness evaluator on the train split only.
 
@@ -163,6 +194,11 @@ class GAFitness:
                 f"Unsupported GA metric '{self.metric}'. Expected 'accuracy' or 'f1_suspicious'."
             )
         self.smote_in_fold = bool(ga_cfg.get("smote_in_fold", False))
+        # Phase 2.3: "smote" (default, the paper's approach) or "class_weight"
+        # (no resampling; XGBoost scale_pos_weight / SVM class_weight="balanced").
+        self.imbalance = str(ga_cfg.get("imbalance", "smote")).strip().lower()
+        if self.imbalance not in {"smote", "class_weight"}:
+            raise ValueError(f"Unsupported ga.imbalance '{self.imbalance}'.")
         self.seed = int(cfg.get("seed", 42))
 
         smote_cfg = cfg.get("smote", {})
@@ -183,6 +219,12 @@ class GAFitness:
         self.folds: list[tuple[pd.DataFrame, pd.Series, pd.DataFrame, np.ndarray]] = [
             self._build_fold(train_idx, val_idx) for train_idx, val_idx in self.splits
         ]
+        # Phase 2.3: per-fold class-weight ratio (benign / suspicious) from the
+        # training fold only; None when class weighting is off.
+        self.fold_weight_ratio: list[float | None] = [
+            class_weight_ratio(y_tr) if self.imbalance == "class_weight" else None
+            for _, y_tr, _, _ in self.folds
+        ]
         # One-off fold preparation (including any SMOTE), reported by profiling.
         self.setup_seconds = time.perf_counter() - t_smote_start
 
@@ -194,7 +236,7 @@ class GAFitness:
         X_val = pd.DataFrame(self.X_arr[val_idx], columns=self.columns)
         y_val = self.y_arr[val_idx]
 
-        if self.smote_in_fold:
+        if self.smote_in_fold and self.imbalance == "smote":
             # Small-minority guard
             classes, counts = np.unique(np.asarray(y_tr, dtype=int), return_counts=True)
             if len(classes) >= 2:
@@ -207,15 +249,8 @@ class GAFitness:
                     X_tr, y_tr = smote.fit_resample(X_tr, y_tr)
         return X_tr, y_tr, X_val, y_val
 
-    def _build_model(self, params: dict[str, Any]) -> Any:
-        if self.model_name in {"xgboost", "xgb"}:
-            return build_xgboost(params, self.cfg)
-        elif self.model_name in {"svm", "svc"}:
-            return build_svm(params, self.cfg)
-        elif self.model_name in {"isolation_forest", "if", "isoforest"}:
-            return build_isolation_forest(params, self.cfg)
-        else:
-            raise ValueError(f"Unsupported model name '{self.model_name}'.")
+    def _build_model(self, params: dict[str, Any], weight_ratio: float | None = None) -> Any:
+        return build_tuned_model(self.model_name, params, self.cfg, weight_ratio)
 
     def evaluate_params(
         self, params: dict[str, Any], with_timing: bool = False
@@ -239,8 +274,8 @@ class GAFitness:
         t_eval_start = time.perf_counter()
 
         fold_scores: list[float] = []
-        for X_tr, y_tr, X_val, y_val in self.folds:
-            model = self._build_model(params)
+        for (X_tr, y_tr, X_val, y_val), ratio in zip(self.folds, self.fold_weight_ratio):
+            model = self._build_model(params, ratio)
             fold_t: dict[str, float] | None = {} if timing is not None else None
             y_pred, _ = fit_predict_scores(
                 self.model_name, model, X_tr, y_tr, X_val, timings=fold_t
