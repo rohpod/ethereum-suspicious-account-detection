@@ -12,6 +12,7 @@ Reference:
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -224,6 +225,7 @@ def fit_predict_scores(
     X_train: pd.DataFrame,
     y_train: pd.Series,
     X_test: pd.DataFrame,
+    timings: dict[str, float] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Fit model on training data and return binary predictions and continuous anomaly scores.
 
@@ -245,6 +247,9 @@ def fit_predict_scores(
         X_train: Training feature DataFrame.
         y_train: Training binary label Series.
         X_test: Test feature DataFrame.
+        timings: Optional dict; when given, ``fit`` and ``predict`` wall-clock
+            seconds are written into it (Phase 2.1 profiling). Results are
+            unaffected.
 
     Returns:
         tuple of (y_pred, scores):
@@ -252,33 +257,42 @@ def fit_predict_scores(
             - scores: 1D np.ndarray of continuous scores (higher = more suspicious).
     """
     norm_name = name.strip().lower().replace("_", "").replace("-", "")
+    t_fit_start = time.perf_counter()
 
     if norm_name in {"xgboost", "xgb"}:
         model.fit(X_train, y_train)
+        t_fit_end = time.perf_counter()
         y_pred = np.asarray(model.predict(X_test), dtype=int)
         scores = np.asarray(model.predict_proba(X_test)[:, 1], dtype=float)
+        _record_fit_predict(timings, t_fit_start, t_fit_end)
         return y_pred, scores
 
     elif norm_name in {"svm", "svc"}:
         model.fit(X_train, y_train)
+        t_fit_end = time.perf_counter()
         y_pred = np.asarray(model.predict(X_test), dtype=int)
         scores = np.asarray(model.decision_function(X_test), dtype=float)
+        _record_fit_predict(timings, t_fit_start, t_fit_end)
         return y_pred, scores
 
     elif norm_name in {"isolationforest", "if", "isoforest"}:
         # Unsupervised fitting: labels are ignored entirely
         model.fit(X_train)
+        t_fit_end = time.perf_counter()
         raw_pred = model.predict(X_test)
         # raw_pred: -1 = anomaly (suspicious), +1 = inlier (benign)
         y_pred = np.where(raw_pred == -1, 1, 0).astype(int)
         # score_samples: more negative = more abnormal. Negating gives higher = more suspicious.
         scores = -np.asarray(model.score_samples(X_test), dtype=float)
+        _record_fit_predict(timings, t_fit_start, t_fit_end)
         return y_pred, scores
 
     elif norm_name in {"cart", "decisiontree", "dt"}:
         model.fit(X_train, y_train)
+        t_fit_end = time.perf_counter()
         y_pred = np.asarray(model.predict(X_test), dtype=int)
         scores = np.asarray(model.predict_proba(X_test)[:, 1], dtype=float)
+        _record_fit_predict(timings, t_fit_start, t_fit_end)
         return y_pred, scores
 
     elif norm_name in {"lof", "localoutlierfactor"}:
@@ -288,14 +302,25 @@ def fit_predict_scores(
         X_tr_arr = np.asarray(X_train)
         X_te_arr = np.asarray(X_test)
         model.fit(X_tr_arr)
+        t_fit_end = time.perf_counter()
         raw_pred = model.predict(X_te_arr)
         # raw_pred: -1 = anomaly (suspicious), +1 = inlier (benign)
         y_pred = np.where(raw_pred == -1, 1, 0).astype(int)
         # score_samples: more negative = more abnormal. Negating gives higher = more suspicious.
         scores = -np.asarray(model.score_samples(X_te_arr), dtype=float)
+        _record_fit_predict(timings, t_fit_start, t_fit_end)
         return y_pred, scores
 
     else:
         raise ValueError(
             f"Unsupported model name '{name}'. Expected one of: 'xgboost', 'svm', 'isolation_forest', 'cart', 'lof'."
         )
+
+
+def _record_fit_predict(
+    timings: dict[str, float] | None, t_fit_start: float, t_fit_end: float
+) -> None:
+    """Write fit and predict seconds into ``timings`` when profiling is on."""
+    if timings is not None:
+        timings["fit"] = t_fit_end - t_fit_start
+        timings["predict"] = time.perf_counter() - t_fit_end

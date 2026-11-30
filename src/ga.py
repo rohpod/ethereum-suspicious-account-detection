@@ -121,11 +121,14 @@ class GAFitness:
         y_train: pd.Series,
         param_specs: list[dict[str, Any]],
         cfg: dict[str, Any],
+        record_timing: bool = False,
     ) -> None:
         self.model_name = model_name.strip().lower()
         self.param_specs = param_specs
         self.cfg = cfg
         self.eval_count = 0
+        # Phase 2.1 profiling: per-evaluation timing records (None = off).
+        self.timing_records: list[dict[str, Any]] | None = [] if record_timing else None
 
         ga_cfg = cfg.get("ga", {})
         self.cv_folds = int(ga_cfg.get("cv_folds", 3))
@@ -168,6 +171,12 @@ class GAFitness:
         """
         self.eval_count += 1
         params = decode_individual(individual, self.param_specs)
+        timing = (
+            {"smote": 0.0, "fit": 0.0, "predict": 0.0, "score": 0.0, "other": 0.0}
+            if self.timing_records is not None
+            else None
+        )
+        t_eval_start = time.perf_counter()
 
         fold_scores: list[float] = []
         for train_idx, val_idx in self.splits:
@@ -176,6 +185,7 @@ class GAFitness:
             X_val = pd.DataFrame(self.X_arr[val_idx], columns=self.columns)
             y_val = self.y_arr[val_idx]
 
+            t_smote_start = time.perf_counter()
             if self.smote_in_fold:
                 # Small-minority guard
                 y_arr_fold = np.asarray(y_tr, dtype=int)
@@ -189,8 +199,15 @@ class GAFitness:
                         smote = SMOTE(k_neighbors=k, random_state=self.seed)
                         X_tr, y_tr = smote.fit_resample(X_tr, y_tr)
 
+            if timing is not None:
+                timing["smote"] += time.perf_counter() - t_smote_start
+
             model = self._build_model(params)
-            y_pred, _ = fit_predict_scores(self.model_name, model, X_tr, y_tr, X_val)
+            fold_t: dict[str, float] | None = {} if timing is not None else None
+            y_pred, _ = fit_predict_scores(
+                self.model_name, model, X_tr, y_tr, X_val, timings=fold_t
+            )
+            t_score_start = time.perf_counter()
 
             if self.metric == "f1_suspicious":
                 score = float(f1_score(y_val, y_pred, pos_label=1, zero_division=0.0))
@@ -201,6 +218,10 @@ class GAFitness:
                     f"Unsupported GA metric '{self.metric}'. Expected 'accuracy' or 'f1_suspicious'."
                 )
             fold_scores.append(score)
+            if timing is not None and fold_t is not None:
+                timing["fit"] += fold_t["fit"]
+                timing["predict"] += fold_t["predict"]
+                timing["score"] += time.perf_counter() - t_score_start
 
         mean_score = float(np.mean(fold_scores))
         if self.metric == "f1_suspicious":
@@ -212,6 +233,16 @@ class GAFitness:
                 f"Fitness must be positive for roulette selection; got {mean_score}."
             )
 
+        if timing is not None and self.timing_records is not None:
+            total = time.perf_counter() - t_eval_start
+            timing["other"] = max(
+                0.0, total - timing["smote"] - timing["fit"] - timing["predict"] - timing["score"]
+            )
+            self.timing_records.append(
+                {"eval": self.eval_count, "params": params, "fitness": mean_score,
+                 "total": total, **timing}
+            )
+
         return (mean_score,)
 
 
@@ -221,6 +252,7 @@ def make_ga_fitness(
     y_train: pd.Series,
     param_specs: list[dict[str, Any]],
     cfg: dict[str, Any],
+    record_timing: bool = False,
 ) -> GAFitness:
     """Factory creating a GAFitness callable.
 
@@ -233,11 +265,12 @@ def make_ga_fitness(
         y_train: Training label Series.
         param_specs: Parameter search space specifications.
         cfg: Configuration dictionary.
+        record_timing: If True, record per-evaluation timing (Phase 2.1).
 
     Returns:
         GAFitness instance.
     """
-    return GAFitness(model_name, X_train, y_train, param_specs, cfg)
+    return GAFitness(model_name, X_train, y_train, param_specs, cfg, record_timing=record_timing)
 
 
 def compute_ga_cache_hash(
@@ -309,6 +342,7 @@ def run_ga(
     verbose: bool = False,
     pipeline: str = "pipeline_a",
     train_index_hash: str | None = None,
+    record_timing: bool = False,
 ) -> dict[str, Any]:
     """Execute Genetic Algorithm hyperparameter optimization with eaSimple semantics.
 
@@ -326,6 +360,9 @@ def run_ga(
         verbose: If True, print generational progress.
         pipeline: Pipeline identifier (default "pipeline_a").
         train_index_hash: Optional SHA-256 hash of training index.
+        record_timing: If True, record per-evaluation timing and return it as
+            ``eval_timings`` (Phase 2.1 profiling). The cache is then neither
+            read nor written, so profiling never changes committed caches.
 
     Returns:
         dict containing best_params, best_fitness, best_individual,
@@ -348,7 +385,12 @@ def run_ga(
     indpb = float(ga_cfg.get("indpb", 0.2))
     sigma_frac = float(ga_cfg.get("sigma_fraction", 0.1))
     blend_alpha = float(ga_cfg.get("blend_alpha", 0.5))
-    use_cache = bool(ga_cfg.get("use_cache", True)) and (pop_size_override is None) and (n_gen_override is None)
+    use_cache = (
+        bool(ga_cfg.get("use_cache", True))
+        and (pop_size_override is None)
+        and (n_gen_override is None)
+        and not record_timing
+    )
 
     lib_versions = {
         "scikit-learn": sklearn.__version__,
@@ -394,7 +436,9 @@ def run_ga(
     random.seed(seed)
     np.random.seed(seed)
 
-    fitness_fn = make_ga_fitness(model_name, X_train, y_train, param_specs, cfg)
+    fitness_fn = make_ga_fitness(
+        model_name, X_train, y_train, param_specs, cfg, record_timing=record_timing
+    )
 
     bounds = [spec["bounds"] for spec in param_specs]
     sigmas = [sigma_frac * (b[1] - b[0]) for b in bounds]
@@ -474,6 +518,8 @@ def run_ga(
         "seed": seed,
         "cached": False,
     }
+    if fitness_fn.timing_records is not None:
+        result["eval_timings"] = fitness_fn.timing_records
 
     # 5. Save Cache if enabled
     if use_cache and target_cache_path:

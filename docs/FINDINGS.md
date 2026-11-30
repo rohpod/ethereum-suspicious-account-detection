@@ -367,6 +367,44 @@
   4. Isolation Forest does not fit the paper's numbers under any setting we tried. At contamination 0.1 and 0.3 a random split should flag about 10% and 30% of test rows (ours flags 10.9% at default), yet the paper's IF matrices split about 46/54 and 50/50 across predicted classes. Recorded, not tuned towards.
   5. Paper-orientation precision/recall (Eq. 13-14 applied to Tables 8-9) is now reported beside the suspicious-class reading in `phase1_8_benchmark`. For Table 10 rows (CART, LOF) applying the paper orientation is an assumption: those numbers come from other papers.
 
+## 2026-12-01: Phase 2.1 Profile of Pipeline B
+
+- **What:** Ran `python -m src.profiling` (reduced GA budget: population 10, 2 generations, 5-fold, per-evaluation timing). Results: `results/phase2_1_profile_20261130_202132.json` and `results/phase2_1_profile_20261130_202132.md`. Plan: `docs/PHASE2_1_PLAN.md`.
+- **Why:** PLAN 2.1. Phase 2.2 speed-ups must be ranked by measured share and Phase 2.5 must report a speed-up against a baseline. The paper reports no runtimes (PLAN Section 3 item 11), so there is no paper number to compare with.
+- **Number:** (8-core Apple Silicon Mac, Python 3.14.10, scikit-learn 1.9.1, XGBoost 3.4.1; one run)
+  - Full Pipeline B run: **51.7 min**. Sources: GA rows are the measured 2026-11-30 full runs; the rest is from this profile.
+
+    | Stage | Time | Share |
+    |---|---:|---:|
+    | GA SVM | 30.5 min | 59.1% |
+    | GA Isolation Forest | 12.0 min | 23.3% |
+    | GA XGBoost | 7.3 min | 14.2% |
+    | PSO (uncached; 1,530 evaluations, 69 ms each) | 1.8 min | 3.4% |
+    | Five default models | 2.2 s | 0.1% |
+    | Data stages, load to SMOTE | 71 ms | 0.0% |
+
+  - Inside one GA evaluation (5 folds), share of time:
+
+    | Model | Mean / eval | SMOTE | Fit | Predict | Other |
+    |---|---:|---:|---:|---:|---:|
+    | XGBoost | 1.15 s | 3.1% | 94.4% | 1.5% | 1.0% |
+    | Isolation Forest | 1.56 s | 2.9% | 84.5% | 11.8% | 0.9% |
+    | SVM | 7.13 s | 0.6% | 70.2% | 28.9% | 0.3% |
+
+  - Slowest SVM evaluations: C and gamma both near 0.01 (13-22 s each). The GA's final choice (C 43.7, gamma 0.77) fits the full 12,258-row training set in 0.37 s; default C 0.1, gamma 0.1 takes 1.11 s.
+  - SVM fit time vs rows (default params): 3,064 rows 0.09 s, 6,129 rows 0.33 s, 12,258 rows 1.11 s. Doubling the rows multiplies fit time by about 3.4-3.5.
+  - Duplicate evaluations in the reduced runs: XGBoost 0 of 26, Isolation Forest 4 of 22, SVM 1 of 18. The SVM duplicate was the slowest setting (22.5 s and 13.7 s).
+  - XGBoost reports `tree_method = auto` and `n_jobs = None` (all cores).
+  - Checks: uncached PSO selected the same 22 features as `results/cache/pso_pipeline_b.json`. All 14 cache files were byte-for-byte unchanged after the profile. 139 tests pass, 1 skipped.
+  - Without the token columns (26 features), default SVM fit takes 2.9 s instead of 1.2 s; the other default models change little.
+- **Surprise:**
+  1. **SMOTE repetition is not a cost.** Pipeline B reruns SMOTE on the same 5 folds for every evaluation, but it takes only 0.6-3.1% of GA time. Caching it, which the plan expected to matter, is low priority.
+  2. **GA time is almost all model fitting, and SVM is most of it.** SVM GA alone is 59% of Pipeline B. Its cost sits in the low-C, low-gamma corner of the search space, which GA leaves early, so short GA runs overstate it: the reduced run extrapolates to 74.7 min against the measured 30.5 min.
+  3. **SVM prediction is expensive.** 29% of SVM evaluation time is predicting the validation fold, because slow settings keep thousands of support vectors.
+  4. **"Switch XGBoost to hist" (PLAN 2.2) gains nothing.** XGBoost 3.4 reports `auto`, which in XGBoost 2.0 and later selects `hist`.
+  5. **CPU-to-wall ratio is not a measure of useful parallelism here.** Isolation Forest shows about 5 cores busy with DataFrame input, but runs in the same wall time as with a NumPy array (1 core). The extra CPU is overhead. SVM shows 1.8 and is effectively single-core, so running GA evaluations in parallel is the largest available speed-up.
+  6. **Extrapolating from a reduced GA is unreliable** (XGBoost 12.7 vs 7.3 min measured, Isolation Forest 16.5 vs 12.0, SVM 74.7 vs 30.5). Phase 2.5 must compare full runs.
+
 ## Paper inconsistencies status
 
 Audit of all 13 paper inconsistencies from PLAN.md Section 3 assessed against findings through Phase 2.0:

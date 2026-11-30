@@ -1,6 +1,26 @@
 # Phase 2.1: profile Pipeline B
 
-Status: **proposed, not started.** Written 2026-12-01 on branch `phase2.1-profiling`, after `v1-baseline` (PR #13).
+Status: **done (2026-12-01).** Written 2026-12-01 on branch `phase2.1-profiling`, after `v1-baseline` (PR #13). Results: `results/phase2_1_profile_20261130_202132.md` (and `.json`); findings in `docs/FINDINGS.md`, Phase 2.1 entry.
+
+## Outcome
+
+Measured against the "What reading the code suggests" list below:
+
+| Guess | Measured |
+|---|---|
+| 1. GA runs one evaluation at a time on one core | Confirmed for SVM, which is 59% of the run. XGBoost already uses several cores per fit |
+| 2. Repeated fold-wise SMOTE costs time | **Wrong**: 0.6-3.1% of GA time |
+| 3. Identical individuals are evaluated again | Confirmed (0-4 of about 20 in short runs). Costly for SVM: one duplicate took 22.5 s |
+| 4. SVM time depends on hyperparameters | Confirmed: C and gamma near 0.01 take 13-22 s per evaluation; the GA's final choice fits in 0.37 s |
+| 5. `tree_method="hist"` may give nothing | Confirmed: XGBoost 3.4 already uses `auto`, which selects `hist` |
+
+Revised order for Phase 2.2, by measured share:
+1. Run GA evaluations in parallel across the 8 cores, holding each model to one thread so XGBoost doesn't oversubscribe. Expected to matter most for SVM (59%) and Isolation Forest (23%).
+2. Reuse the fitness of hyperparameter sets already evaluated. Fitness is deterministic (fixed folds and seed), so results should not change; to be verified.
+3. Fold-wise SMOTE caching: under 3%, last.
+4. Dropped: `tree_method="hist"` (already in effect).
+
+Every 2.2 change will be checked against the full GA results from 2026-11-30, and Phase 2.5 will compare full runs only, because extrapolating from a reduced GA proved unreliable (SVM 74.7 vs 30.5 min).
 
 Reference: El-Attar et al., Cryptography 2025, 9, 63 (`docs/paper.pdf`). PLAN.md Phase 2.
 

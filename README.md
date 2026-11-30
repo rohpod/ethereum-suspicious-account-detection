@@ -4,7 +4,7 @@ Reproduction, benchmark and extension of El-Attar et al., *"An Optimized Framewo
 
 To our knowledge, no open-source implementation of the complete framework exists. This is a replication, not a new method.
 
-**Status:** Phase 1 complete (tag `v1-baseline`, 2026-12-01, including the phase 1.9 rerun with the paper's 5-fold GA); Phase 2.0 complete; Phase 2.1 (profiling) planned in `docs/PHASE2_1_PLAN.md`.
+**Status:** Phase 1 complete (tag `v1-baseline`, 2026-12-01, including the phase 1.9 rerun with the paper's 5-fold GA); Phase 2.0 complete; Phase 2.1 (profiling) done: a full Pipeline B run takes about 52 min, 97% of it GA, and SVM's GA alone is 59% (`results/phase2_1_profile_20261130_202132.md`).
 
 ## Results
 
@@ -108,10 +108,13 @@ python -m src.pipeline_b --rung b --ga svm                  #     ~31 min
 python -m src.diagnostics --duplicates                      # 14. duplicate / train-test overlap diagnostic
 python -m src.diagnostics --token-proxy                     # 15. token label-proxy diagnostic (~9 min)
 python -m src.benchmark_ladder                              # 16. ladder benchmark table (~1 s)
+
+# Phase 2.1: profile Pipeline B (no caches written)
+python -m src.profiling                                     # 17. ~5 min (reduced GA budget); --full adds ~50 min
 ```
 
 - **Caching:** PSO and GA results are cached in `results/cache/` keyed by a SHA-256 hash of configuration and data, and reused only on a matching hash (pass `--force` to recompute). The token diagnostic writes its own `pso_pipeline_{a,b}_no_token.json` caches and cannot overwrite the main PSO caches.
-- **Tests:** `pytest -q` (126 passed, 1 skipped). `RUN_SLOW_TESTS=1 pytest -q` also runs the slow real-data test.
+- **Tests:** `pytest -q` (139 passed, 1 skipped). `RUN_SLOW_TESTS=1 pytest -q` also runs the slow real-data test.
 
 ## Repo map
 
