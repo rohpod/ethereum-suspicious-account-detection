@@ -90,7 +90,7 @@ SHAP also points at two simple value markers in the no-token data (test set):
 
 ## Per-account explanations (for the demo)
 
-- The results JSON has `per_account`: base value (log-odds), and for each of the 1,803 test accounts its address, true label, prediction, score, margin and top 5 contributions.
+- The results JSON has `per_account`: base value (log-odds), and for each of the 1,803 test accounts its row index (no real addresses, by design), true label, prediction, score, margin and top 5 contributions.
 - Each contribution gives the feature, its raw (unscaled) value and its SHAP value. Labels and plain meanings are under `per_account.feature_info`.
 - Probability = 1 / (1 + exp(-margin)). The top 5 do not sum to the margin; the other 21 features make up the rest.
 

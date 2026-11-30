@@ -393,7 +393,7 @@ def run_explain(cfg: dict[str, Any]) -> dict[str, Any]:
     wt_rank = rank_importance(wt_values, wt_feats)
     tok_i = wt_feats.index(TOKEN_FEATURE)
     top_feature_per_row = np.argmax(np.abs(wt_values), axis=1)
-    X_raw_test, meta_test = raw_test_frame(cfg)
+    X_raw_test, _ = raw_test_frame(cfg)
     if not X_raw_test.index.equals(wt_X.index) or not X_raw_test.index.equals(X_test.index):
         raise AssertionError("Raw test rows do not line up with the model test rows.")
     cats = X_raw_test[TOKEN_FEATURE].map(token_category)
@@ -434,12 +434,12 @@ def run_explain(cfg: dict[str, Any]) -> dict[str, Any]:
     # 4. Per-account explanations (final model)
     tops = per_account_explanations(values, features, X_raw_test)
     y_test = np.asarray(fm["data"]["y_test"], dtype=int)
-    addr_col = "address" if "address" in meta_test.columns else None
+    # Real Ethereum addresses are deliberately NOT written: publishing addresses
+    # next to "suspicious" labels could harm real people (see docs/SHAP.md).
     accounts = []
     for i, row_id in enumerate(X_test.index):
         accounts.append({
             "row": int(row_id),
-            "address": str(meta_test.iloc[i][addr_col]) if addr_col else None,
             "y_true": int(y_test[i]), "pred": int(fm["test_pred"][i]),
             "score": _round(fm["test_scores"][i]),
             "margin": _round(base + values[i].sum()),
