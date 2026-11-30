@@ -479,6 +479,28 @@
   2. **GA's best CV score (0.9336) is no better than the untuned defaults' (0.9339) on the same features.** GA starts from random settings and never evaluates the defaults, so 663 evaluations bought nothing here.
   3. **The headline model is unchanged.** It stays as pre-registered in Phase 2.3 (PSO features, CV-chosen variant), but the write-up reports that a simpler pipeline does as well.
 
+## 2026-12-01: Phase 3.3 SHAP explanations (PR #17, #19)
+
+- **What:** `python -m src.explain`. SHAP (TreeExplainer) for the final model (XGBoost V1, Pipeline B without token columns), an untuned all-features XGBoost, and the with-token model. Results: `results/phase3_3_shap_20261130_232002.{json,md}`, figures `results/figures/phase3_3_shap_*.png`, write-up `docs/SHAP.md`.
+- **Why:** PLAN 3.3. The paper offers no explainability and claims PSO selects the most significant features (Section 4.2.3).
+- **Number:**
+  - Top features of the final model: distinct ERC20 senders (17%), active span (12%), distinct Ether senders (11%) and smallest ERC20 value received (10%).
+  - 5 of the top 10 are in the paper's Table 2. Within the final model, 9 of the 26 PSO features carry 80% of the importance and 7 are never used.
+  - All-features model: its most important feature (`total_erc20_tnxs`, 18%) was dropped by PSO, and PSO's 26 features carry only 64% of its importance.
+  - With-token model: `erc20_most_sent_token_type` holds 44% of all importance, 4.3 times the next feature.
+  - Additivity error is below 1e-5, and the values match XGBoost's built-in contributions exactly. All three refits reproduce their recorded F1.
+- **Surprise:**
+  1. **PSO's selection is not "the most significant features".** It drops the all-features model's top feature.
+  2. **Two more near-labels remain without the token columns.** All 873 test accounts with no ERC20 transfers are benign. 93 accounts whose smallest ERC20 receipt is exactly 1.337 are all suspicious (34% of the suspicious test accounts). Together with the 829 dropped all-suspicious rows (Phase 1.2), this suggests benign and suspicious accounts were collected differently, which makes the dataset easier than real-world detection.
+  3. **Privacy fix (PR #19).** The first SHAP results file (#17) listed the real Ethereum address of every test account. It was replaced with a version that has row indices only, and no tracked file now contains a real address. The removed file remains in git history (commit 5c8344e); purging it would need a history rewrite, which is left to the repo owner.
+
+## 2026-12-01: Demo website on GitHub Pages (PR #18)
+
+- **What:** a static site in `site/`, deployed by `.github/workflows/pages.yml` to https://rohpod.github.io/ethereum-suspicious-account-detection/ (checked: HTTP 200). `python -m src.site_data` writes `site/data/` from the committed results and the final model. Write-up: `docs/WEBSITE.md`.
+- **Why:** the user asked for a simple frontend demo on a deployed website.
+- **Number:** the site covers all 1,803 test accounts (1,770 correct, 18 false alarms, 15 missed: the final model). For each account it shows the top-5 XGBoost contributions. It has no libraries and works at 320-1280 px in light and dark mode.
+- **Surprise:** none in the results. Privacy: accounts appear only as "Test account #0001" and so on, and generation refuses to write any address-like string. The five raw feature values per account could in principle be matched back to the public dataset; this is stated on the site.
+
 ## Paper inconsistencies status
 
 Audit of all 13 paper inconsistencies from PLAN.md Section 3 assessed against findings through Phase 2.0:

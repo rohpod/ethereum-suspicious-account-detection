@@ -436,7 +436,11 @@ def build(author: str = "[Student name]", guide: str = "[Guide name]") -> Path:
         "No XGBoost variant is distinguishable from the baseline; cross-validation chose class weights, "
         "which scored slightly lower on test, within noise. For SVM, a tuned threshold is a real gain: "
         f"false alarms fall from {sv['V0']['test']['fp']} to {sv['V2']['test']['fp']}. Isolation Forest's "
-        "tuned threshold simply flags every account and is not counted as an improvement."))
+        "tuned threshold simply flags every account and is not counted as an improvement. By the rule fixed "
+        "in advance, the project's final model is the CV-chosen XGBoost with class weights "
+        f"(F1 {acc['models']['xgboost']['variants'][acc['models']['xgboost']['selected']]['test']['f1']:.3f}); "
+        "it is used for the explanations and the demo, and is statistically indistinguishable from the "
+        "baseline."))
 
     doc.add_heading("5.5 Do PSO and GA help?", 2)
     rows = [[n, a["n_features"], a["cv_f1"], a["test"]["f1"],
@@ -539,7 +543,32 @@ def shap_section(doc: Any, shap: dict[str, Any] | None) -> None:
     if shap is None:
         para(doc, "[SHAP results pending.]")
         return
-    para(doc, "[SHAP section: to be completed from results/phase3_3_shap_*.json.]")
+    rows = [[r["rank"], r["label"], f"{r['share']:.1%}", "yes" if r["in_table2"] else "no"]
+            for r in shap["ranking"][:10]]
+    add_table(doc, ["Rank", "Feature (plain English)", "Share of importance", "In paper's Table 2"], rows,
+              "Table 5. Top 10 features of the final model by mean |SHAP| (test set).")
+    add_figure(doc, Path(shap["figures"]["beeswarm_final"]),
+               "Figure 5. SHAP summary for the final model: each dot is a test account; red = high value.", 5.5)
+    c, a, w, mk = shap["comparison"], shap["all_features_model"], shap["with_token_model"], shap["value_markers"]
+    para(doc, (
+        "SHAP [8] splits each prediction into contributions from each feature. The model mostly relies on "
+        "how many different addresses an account receives tokens and Ether from, how long it was active, "
+        f"and the size of what it receives. {c['top10_in_table2']['in_reference']} of the top 10 features "
+        "are among the paper's 14 selected features (Table 2)."))
+    para(doc, (
+        "PSO did not pick 'the most significant features', as the paper claims. In an XGBoost trained on all "
+        f"{a['n_features']} features, the most important feature ({a['ranking'][0]}) is one PSO dropped, and "
+        f"PSO's selection carries only {a['share_of_total_on_pso_features']:.0%} of that model's importance. "
+        f"Within the final model, {c['features_for_80pct_of_total']} of PSO's {c['pso_selected']} features "
+        f"carry 80% of the importance and {c['pso_selected'] - c['pso_features_used']} are never used."))
+    para(doc, (
+        f"In the with-token model, the most-sent-token column alone holds {w['token_share']:.0%} of all "
+        "importance, confirming it acts as a label proxy. Two further near-labels remain even without it: "
+        f"all {mk['no_erc20_activity']['n']} test accounts with no ERC20 transfers are benign, and "
+        f"{mk['erc20_min_received_1_337']['n']} accounts whose smallest token receipt is exactly 1.337 are all "
+        f"suspicious ({mk['erc20_min_received_1_337']['share_of_suspicious']:.0%} of the suspicious test "
+        "accounts). Together with the 829 dropped rows, these suggest the benign and suspicious accounts were "
+        "collected differently, which makes this dataset easier than real-world detection."))
 
 
 def elliptic_section(doc: Any, ell: dict[str, Any] | None) -> None:
