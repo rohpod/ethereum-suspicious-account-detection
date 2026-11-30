@@ -54,7 +54,7 @@ Table 10 baselines (re-run in the paper on the same dataset): LOF 0.949, CART 0.
 10. **GA budget.** Text says 50 x 20 = 1,000 evaluations per classifier; Table 4 shows about 600 evaluations in total.
 11. **Table 10** baselines equal the paper's own default XGBoost (0.975); "standard deviation of accuracy" 0.109 is unexplained. Cross-validation, robustness, scalability and runtime claims have no reported numbers.
 12. **"50 million transactions"** vs 9,841 account-level rows: confirm what the features aggregate.
-13. **Unspecified (log each in `docs/ASSUMPTIONS.md`):** PSO swarm size, c1, c2, SEG; how continuous PSO positions become a feature subset; which model computes PSO fitness; GA crossover/mutation rates, number of parents, fitness metric and CV folds; SMOTE settings; SVM kernel; XGBoost subsample; categorical encoding; random seeds; library versions.
+13. **Unspecified (log each in `docs/ASSUMPTIONS.md`):** PSO swarm size, c1, c2, SEG; how continuous PSO positions become a feature subset; which model computes PSO fitness; GA crossover/mutation rates, number of parents and fitness metric; SMOTE settings; SVM kernel (Section 4.3 says it was searched, Table 6 lists only C and gamma); XGBoost subsample; categorical encoding; random seeds; library versions. CV folds are *not* unspecified: Section 5 gives stratified 5-fold cross-validation, used for GA fitness since phase 1.9 (2026-11-30); PSO fitness folds remain unspecified.
 
 ## 4. Hard constraints
 

@@ -1,5 +1,7 @@
 # Next steps: run the fixed pipelines, then publish
 
+> **Update 2026-11-30:** Steps 1-3 and the doc updates in Step 4 are done. Every run finished without errors, all numbers matched the table below, and every consistency check passed. Logs are in `~/eth-run-logs/`. Remaining: commit results and docs (Step 4.3), push and open the PR (4.4) once confirmed, and tag `v1-baseline` (4.5) after sign-off.
+
 Hand-off for picking this work back up. Written 2026-11-12.
 
 ## Where things stand

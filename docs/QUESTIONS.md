@@ -1,8 +1,8 @@
 # Open Questions
 
-## Phase 1.2: Cleaning Gap (829 vs. 851 Suspicious Rows) [STILL OPEN AFTER 1.2]
+## Phase 1.2: Cleaning Gap (829 vs. 851 Rows) [PARTLY RESOLVED IN 1.9]
 
-- **Status:** Still open after Phase 1.2.
+- **Status:** Partly resolved on 2026-11-30 (see resolution below). The paper's 851 is explained; its 7,662 / 1,328 split is not reachable together with its other counts.
 - **Context:**
   - Paper Section 4.2.1 states: *"This study identified 851 instances of missing data across 25 features. To address this, missing data was dropped, resulting in a dataset of 8990 accounts."*
   - Paper Section 4.2.4 reports the post-cleaning class balance as **7,662 benign** and **1,328 suspicious** accounts (7,662 + 1,328 = 8,990).
@@ -18,7 +18,12 @@
 - **Resolution for Pipeline A:**
   - Pipeline A implements the documented policy: drop rows with missing values in numeric feature columns.
   - This results in 9,012 cleaned rows (7,662 benign, 1,350 suspicious; 829 dropped).
-  - The 22-row gap ($1,350 - 1,328 = 22$) remains documented as an unresolvable paper discrepancy.
+  - ~~The 22-row gap ($1,350 - 1,328 = 22$) remains documented as an unresolvable paper discrepancy.~~
+- **Resolution (Phase 1.9, 2026-11-30):**
+  - Earlier searches missed it because pandas parses the token name `None` as missing. Read literally, `ERC20_most_rec_token_type` has exactly **851 empty cells**, and exactly **25 columns** contain empty cells, matching Section 4.2.1. 9,841 - 851 = 8,990.
+  - Dropping those rows leaves **7,640 benign / 1,350 suspicious**, not 7,662 / 1,328. The 22 extra dropped rows are benign. 1,328 looks like 8,990 - 7,662 (inference).
+  - Sections 4.2.4-4.2.5 (15,324 after SMOTE; 12,259 / 3,065) require all 7,662 benign rows, so the paper's numbers cannot all hold on one dataset. Pipeline A keeps 9,012 rows deliberately (`docs/ASSUMPTIONS.md`, cleaning policy).
+  - Open: which cleaning the authors actually ran. Not answerable from the paper.
 
 ## Phase 1.3: Target Class Polarity in Reported Precision and Recall
 
@@ -73,7 +78,7 @@
 
 - **Context:**
   - In Phase 1.6, GA tuned Isolation Forest with an objective of maximizing 3-fold CV accuracy on the balanced training set (6,132 benign, 6,127 suspicious).
-  - The GA converged to `contamination=0.01`, `max_samples=64`, `n_estimators=300`, achieving 0.49474 CV accuracy and 0.48972 test accuracy.
+  - The GA converged to `contamination=0.01`, `max_samples=64`, `n_estimators=300`, achieving 0.49474 CV accuracy and 0.48972 test accuracy. With 5-fold CV (phase 1.9) it again chose `contamination=0.01`, `max_samples=64` (`n_estimators=177`): test accuracy 0.4891. The paper's own Table 7 parameters give 0.3560 (`results/phase1_9_paper_params_20261130_181020.json`).
   - Paper Table 7 reports GA tuned `contamination=0.3`, achieving 0.824 accuracy.
 - **Status / Open Question:**
   - Because Isolation Forest fits unsupervised without access to ground truth labels, predicting nearly all samples as inliers (`contamination=0.01`) maximizes accuracy on a balanced dataset at approximately 50%.

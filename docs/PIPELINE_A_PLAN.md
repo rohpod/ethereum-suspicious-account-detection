@@ -1,6 +1,15 @@
 # Pipeline A: audit and proposed changes
 
-Status: code changes implemented on branch `phase1.9-pipeline-fixes` (2026-11-12); runs and doc updates pending. See `docs/NEXT_STEPS.md`. Audit date: 2026-11-06.
+Status: **done.** Code changes on branch `phase1.9-pipeline-fixes` (2026-11-12); all runs finished without errors and docs updated on 2026-11-30. Audit date: 2026-11-06. Only change 13 (tag `v1-baseline`) is left, after sign-off.
+
+Results of each change:
+- 1 (5-fold GA): `results/phase1_6_ga_*_pso_20261130_*.json`, `results/phase2_0c_ga_*_20261130_*.json`. Moves on A are under 0.001; on B, XGBoost F1 +0.0128 and SVM F1 -0.0098. Ranking XGBoost > SVM > IF still holds.
+- 2-3 (paper-orientation precision/recall, Table 8 MAE): `results/phase1_8_benchmark_20261130_181023.md`, section 3b.
+- 4 (paper's parameters): `results/phase1_9_paper_params_20261130_181020.json`. SVM 0.9883 (our GA 0.9886), so GA search does not explain the gap to the paper's 0.87.
+- 5 (Table 2 GA): `results/phase1_6_ga_*_table2_20261130_*.json`; no "not eval" cells remain.
+- 6-9 (corrections): `docs/FINDINGS.md` Phase 1.9 entry, `docs/ASSUMPTIONS.md`, `docs/QUESTIONS.md`, `PLAN.md` Section 3 item 13. Figures re-verified against the raw CSV.
+- 10 (token proxy): `results/phase1_9_token_proxy_20261130_191431.json`. Default SVM drops 0.23 accuracy on A without the column; XGBoost 0.009.
+- 11-12: benchmark reads real counts (all checks PASSED); committed PSO caches unchanged.
 
 Reference: El-Attar et al., Cryptography 2025, 9, 63 (`docs/paper.pdf`).
 
