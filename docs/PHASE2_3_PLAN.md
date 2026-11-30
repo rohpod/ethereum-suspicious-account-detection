@@ -1,6 +1,14 @@
 # Phase 2.3: accuracy on Pipeline B
 
-Status: **proposed, not started.** Written 2026-12-01 on branch `phase2.3-accuracy`, from `main` after PR #15.
+Status: **done (2026-12-01; results `results/phase2_3_accuracy_20261130_224910.md`, findings in `docs/FINDINGS.md`).** Only real gain: SVM with a tuned threshold (+0.038 F1). XGBoost: no variant distinguishable from baseline.
+
+Previously: **in progress (lean scope, 2026-12-01).** Written 2026-12-01 on branch `phase2.3-accuracy`, from `main` after PR #15.
+
+**Lean scope (decided 2026-12-01, deadline about 2026-12-04):**
+- **Headline feature set:** Pipeline B **without** the two token columns (26 PSO features, `pso_pipeline_b_no_token.json`). The variants below run on that set only. With-token results appear only as the existing V0 baseline, as one caveat line.
+- **2.5 folded in:** this phase's output table, together with Phase 2.2's timings, is the before/after optimisation table.
+- No LightGBM.
+- New GA runs: about 15 min (no-token V0 for 3 models plus V1 for XGBoost and SVM).
 
 Reference: El-Attar et al., Cryptography 2025, 9, 63 (`docs/paper.pdf`). PLAN.md Phase 2: "2.3 Accuracy. Class weights instead of SMOTE, threshold tuning on validation folds, optional LightGBM."
 
