@@ -4,7 +4,7 @@ Reproduction, benchmark and extension of El-Attar et al., *"An Optimized Framewo
 
 To our knowledge, no open-source implementation of the complete framework exists. This is a replication, not a new method.
 
-**Status:** Phase 1 rerun with the paper's 5-fold GA (phase 1.9, 2026-11-30); Phase 2.0 complete; 2.1 onwards not started. Tag `v1-baseline` pending sign-off.
+**Status:** Phase 1 complete (tag `v1-baseline`, 2026-12-01, including the phase 1.9 rerun with the paper's 5-fold GA); Phase 2.0 complete; Phase 2.1 (profiling) planned in `docs/PHASE2_1_PLAN.md`.
 
 ## Results
 
