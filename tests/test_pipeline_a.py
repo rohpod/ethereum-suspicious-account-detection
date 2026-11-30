@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import copy
 from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.pipeline_a import build_pipeline_a_data
+from src.pipeline_a import build_pipeline_a_data, validate_feature_list
 from src.preprocess import apply_smote, split_train_test
 
 
@@ -241,3 +242,60 @@ def test_build_pipeline_a_data_no_id_columns_in_selected_features(
 
     with pytest.raises(ValueError, match="Forbidden identifier or label column"):
         build_pipeline_a_data(bad_cfg, feature_set="table2")
+
+
+def _synthetic_raw_df() -> pd.DataFrame:
+    """Synthetic raw frame with normalised columns, ids, label and two token columns."""
+    rng = np.random.default_rng(7)
+    n_0, n_1 = 80, 20
+    X = np.vstack(
+        [rng.normal(0.0, 1.0, size=(n_0, 3)), rng.normal(2.0, 1.0, size=(n_1, 3))]
+    )
+    df = pd.DataFrame(X, columns=["f_0", "f_1", "f_2"])
+    df["unnamed_0"] = range(len(df))
+    df["index"] = range(len(df))
+    df["address"] = [f"0x{i:04x}" for i in range(len(df))]
+    df["flag"] = [0] * n_0 + [1] * n_1
+    df["erc20_most_sent_token_type"] = ["0"] * n_0 + [" "] * n_1
+    df["erc20_most_rec_token_type"] = ["TOK"] * (n_0 + n_1)
+    return df
+
+
+def test_validate_feature_list_accepts_and_rejects(pipeline_a_cfg: dict[str, Any]) -> None:
+    """validate_feature_list keeps order and rejects empty, duplicate, unknown and id columns."""
+    avail = ["f_0", "f_1", "f_2"]
+    assert validate_feature_list(["f_2", "f_0"], avail, pipeline_a_cfg) == ["f_2", "f_0"]
+    with pytest.raises(ValueError, match="empty"):
+        validate_feature_list([], avail, pipeline_a_cfg)
+    with pytest.raises(ValueError, match="duplicate"):
+        validate_feature_list(["f_0", "f_0"], avail, pipeline_a_cfg)
+    with pytest.raises(ValueError, match="not found"):
+        validate_feature_list(["f_9"], avail, pipeline_a_cfg)
+    with pytest.raises(ValueError, match="Forbidden"):
+        validate_feature_list(["Address"], avail + ["address"], pipeline_a_cfg)
+    with pytest.raises(ValueError, match="Forbidden"):
+        validate_feature_list(["flag"], avail + ["flag"], pipeline_a_cfg)
+
+
+def test_build_pipeline_a_data_respects_custom_features(
+    pipeline_a_cfg: dict[str, Any], tmp_path: Any
+) -> None:
+    """features= overrides the feature set, is validated, and skips the PSO cache."""
+    cfg = copy.deepcopy(pipeline_a_cfg)
+    cfg["paths"]["results"] = str(tmp_path / "no_cache_here")  # PSO cache would not exist
+    chosen = ["f_1", "erc20_most_rec_token_type"]
+    with patch("src.pipeline_a.load_raw", return_value=(_synthetic_raw_df(), {})):
+        data = build_pipeline_a_data(cfg, features=chosen)
+        assert data["feature_names"] == chosen
+        assert data["feature_set_name"] == "custom"
+        assert list(data["X_train"].columns) == chosen
+        assert list(data["X_test"].columns) == chosen
+
+        with pytest.raises(ValueError, match="not found"):
+            build_pipeline_a_data(cfg, features=["f_1", "does_not_exist"])
+        with pytest.raises(ValueError, match="Forbidden"):
+            build_pipeline_a_data(cfg, features=["f_1", "Address"])
+
+        # Without features the default path is unchanged (still needs the PSO cache)
+        with pytest.raises(FileNotFoundError, match="PSO cache not found"):
+            build_pipeline_a_data(cfg, feature_set="pso")

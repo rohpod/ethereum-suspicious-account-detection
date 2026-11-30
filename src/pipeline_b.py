@@ -286,9 +286,99 @@ def build_pipeline_l1_data(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def resolve_column_names(
+    requested: list[str],
+    available_columns: list[str],
+    strict: bool = True,
+) -> list[str]:
+    """Map raw or normalised column names onto the normalised available columns.
+
+    Args:
+        requested: Column names as given by the caller (raw CSV names such as
+            " ERC20 most sent token type" or normalised names).
+        available_columns: Normalised column names to match against.
+        strict: If True, raise on names not present; if False, skip them.
+
+    Returns:
+        De-duplicated list of matched normalised names, in request order.
+
+    Raises:
+        ValueError: If ``strict`` and a requested name is not available.
+    """
+    available = set(available_columns)
+    resolved: list[str] = []
+    for name in requested:
+        norm = normalise_column_name(name)
+        if norm in available:
+            if norm not in resolved:
+                resolved.append(norm)
+        elif strict:
+            raise ValueError(f"Column '{name}' (normalised '{norm}') not found in feature matrix.")
+    return resolved
+
+
+def exclude_candidate_columns(
+    X_train_scaled: pd.DataFrame,
+    X_test_scaled: pd.DataFrame,
+    exclude_columns: list[str] | None,
+) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Remove columns from the PSO candidate pool for a diagnostic variant.
+
+    With no exclusions the inputs are returned unchanged (the same objects), so
+    default runs reach ``run_pso`` exactly as before and keep their cache hash.
+
+    Args:
+        X_train_scaled: Scaled training features.
+        X_test_scaled: Scaled test features.
+        exclude_columns: Raw or normalised names to drop, or None.
+
+    Returns:
+        Tuple of (train frame, test frame, list of excluded normalised names).
+    """
+    if not exclude_columns:
+        return X_train_scaled, X_test_scaled, []
+    excluded = resolve_column_names(exclude_columns, list(X_train_scaled.columns))
+    return (
+        X_train_scaled.drop(columns=excluded),
+        X_test_scaled.drop(columns=excluded),
+        excluded,
+    )
+
+
+def drop_from_selected(
+    selected_features: list[str],
+    drop_selected: list[str] | None,
+) -> tuple[list[str], list[str]]:
+    """Drop columns from the PSO-selected feature list (no PSO re-run).
+
+    Names that were not selected are ignored; the columns actually removed are
+    returned so the caller can record them.
+
+    Args:
+        selected_features: PSO-selected feature names.
+        drop_selected: Raw or normalised names to remove, or None.
+
+    Returns:
+        Tuple of (remaining features, columns actually dropped).
+
+    Raises:
+        ValueError: If dropping would leave no features.
+    """
+    if not drop_selected:
+        return selected_features, []
+    to_drop = resolve_column_names(drop_selected, selected_features, strict=False)
+    remaining = [f for f in selected_features if f not in to_drop]
+    if not remaining:
+        raise ValueError("drop_selected would remove every selected feature.")
+    return remaining, to_drop
+
+
 def build_pipeline_b_data(
     cfg: dict[str, Any],
     force_pso: bool = False,
+    exclude_columns: list[str] | None = None,
+    pso_pipeline: str = "pipeline_b",
+    drop_selected: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build datasets for Full Leakage-Safe Pipeline B.
 
@@ -303,10 +393,25 @@ def build_pipeline_b_data(
     Args:
         cfg: Configuration dictionary.
         force_pso: If True, bypass PSO cache and recompute.
+        exclude_columns: Optional raw or normalised column names removed from
+            the scaled train and test frames BEFORE PSO (diagnostic variant, for
+            example the token-proxy columns). Default None leaves the PSO call
+            identical to the standard run.
+        pso_pipeline: Pipeline identifier passed to ``run_pso``; selects the
+            cache file ``results/cache/pso_<pso_pipeline>.json``. Use a distinct
+            value whenever ``exclude_columns`` is set.
+        drop_selected: Optional names removed from the PSO-selected list after
+            PSO and before SMOTE (no PSO re-run).
 
     Returns:
         dict containing train and test data, PSO results, reports, and feature comparisons.
     """
+    if exclude_columns and pso_pipeline == "pipeline_b":
+        raise ValueError(
+            "exclude_columns changes the PSO candidate pool; pass a distinct "
+            "pso_pipeline so the standard pso_pipeline_b.json cache is not overwritten."
+        )
+
     cfg_b = get_pipeline_b_cfg(cfg)
 
     # 1. Load raw data and split columns
@@ -334,17 +439,23 @@ def build_pipeline_b_data(
     X_train_scaled = apply_scaler(scaler, X_train_enc)
     X_test_scaled = apply_scaler(scaler, X_test_enc)
 
-    # 6. Run PSO on scaled training data (all 47 features)
+    # 6. Run PSO on scaled training data (all 47 features, minus any excluded)
+    X_train_scaled, X_test_scaled, excluded_columns = exclude_candidate_columns(
+        X_train_scaled, X_test_scaled, exclude_columns
+    )
     train_idx_hash = hash_index(X_train_scaled.index)
     pso_result = run_pso(
         X_train_scaled,
         y_train_nat,
         cfg_b,
         force=force_pso,
-        pipeline="pipeline_b",
+        pipeline=pso_pipeline,
         train_index_hash=train_idx_hash,
     )
     selected_features = pso_result["selected_features"]
+    selected_features, dropped_selected = drop_from_selected(
+        selected_features, drop_selected
+    )
 
     # Verify no ID or label columns in selected features
     forbidden = {normalise_column_name(c) for c in cfg_b.get("data", {}).get("id_columns", [])}
@@ -430,6 +541,8 @@ def build_pipeline_b_data(
         "split_report": split_report,
         "clean_report": clean_report,
         "feature_set_name": "pso_pipeline_b",
+        "excluded_columns": excluded_columns,
+        "dropped_selected": dropped_selected,
         "cfg_b": cfg_b,
     }
 

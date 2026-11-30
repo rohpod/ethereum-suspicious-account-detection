@@ -7,6 +7,8 @@ Verifies:
 4. GA metric f1_suspicious runs end-to-end on tiny budget and yields positive fitness (> 0).
 5. Cache namespacing: pipeline_a yields identical path and hash to before; pipeline_b gets distinct path and hash; train_index_hash produces distinct hash.
 6. TokenFrequencyEncoder and StandardScaler fit on train only, applied to test with unseen categories.
+7. Column exclusion (exclude_columns, pso_pipeline) and selected-feature dropping (drop_selected); defaults
+   leave the arguments reaching run_pso (and hence the PSO cache hash) unchanged.
 """
 
 from __future__ import annotations
@@ -27,6 +29,12 @@ from src.ga import (
     compute_ga_cache_hash,
     make_ga_fitness,
     run_ga,
+)
+from src.pipeline_b import (
+    build_pipeline_b_data,
+    drop_from_selected,
+    exclude_candidate_columns,
+    resolve_column_names,
 )
 from src.preprocess import (
     apply_scaler,
@@ -271,3 +279,132 @@ def test_token_encoder_and_scaler_fitted_on_train_only() -> None:
     # Mean of test (50.0) scaled using train statistics (mean=10.0, std=1.0 for constant)
     assert not np.allclose(scaler.mean_, [30.0])  # Combined mean would be 30.0
     assert isinstance(X_test_scaled, pd.DataFrame)
+
+
+def _synthetic_b_df() -> pd.DataFrame:
+    """Synthetic raw frame (normalised columns) with ids, label and both token columns."""
+    rng = np.random.default_rng(11)
+    n_0, n_1 = 320, 80
+    X = np.vstack(
+        [rng.normal(0.0, 1.0, size=(n_0, 3)), rng.normal(1.5, 1.0, size=(n_1, 3))]
+    )
+    df = pd.DataFrame(X, columns=["f_0", "f_1", "f_2"])
+    df["unnamed_0"] = range(len(df))
+    df["index"] = range(len(df))
+    df["address"] = [f"0x{i:05x}" for i in range(len(df))]
+    df["flag"] = [0] * n_0 + [1] * n_1
+    df["erc20_most_sent_token_type"] = ["0"] * n_0 + [" "] * n_1
+    df["erc20_most_rec_token_type"] = ["TOK"] * (n_0 + n_1)
+    return df
+
+
+def test_resolve_column_names_accepts_raw_and_normalised() -> None:
+    """Raw CSV names and normalised names resolve to the same normalised column."""
+    avail = ["f_0", "erc20_most_sent_token_type"]
+    assert resolve_column_names([" ERC20 most sent token type"], avail) == [
+        "erc20_most_sent_token_type"
+    ]
+    assert resolve_column_names(["erc20_most_sent_token_type", "f_0", "f_0"], avail) == [
+        "erc20_most_sent_token_type",
+        "f_0",
+    ]
+    with pytest.raises(ValueError, match="not found"):
+        resolve_column_names(["nope"], avail)
+    assert resolve_column_names(["nope"], avail, strict=False) == []
+
+
+def test_exclude_candidate_columns_defaults_return_same_objects() -> None:
+    """With no exclusion the very same frames reach run_pso, so its cache hash is unchanged."""
+    X_tr = pd.DataFrame({"a": [1.0], "b": [2.0]})
+    X_te = pd.DataFrame({"a": [3.0], "b": [4.0]})
+    for empty in (None, []):
+        out_tr, out_te, excluded = exclude_candidate_columns(X_tr, X_te, empty)
+        assert out_tr is X_tr and out_te is X_te
+        assert excluded == []
+
+    out_tr, out_te, excluded = exclude_candidate_columns(X_tr, X_te, ["B"])
+    assert list(out_tr.columns) == ["a"] and list(out_te.columns) == ["a"]
+    assert excluded == ["b"]
+    assert list(X_tr.columns) == ["a", "b"]  # inputs untouched
+
+
+def test_drop_from_selected() -> None:
+    """drop_selected removes only selected columns and refuses to empty the list."""
+    sel = ["f_0", "erc20_most_sent_token_type", "f_2"]
+    assert drop_from_selected(sel, None) == (sel, [])
+    remaining, dropped = drop_from_selected(sel, [" ERC20 most sent token type", "not_selected"])
+    assert remaining == ["f_0", "f_2"]
+    assert dropped == ["erc20_most_sent_token_type"]
+    with pytest.raises(ValueError, match="every selected feature"):
+        drop_from_selected(["f_0"], ["f_0"])
+
+
+def test_build_pipeline_b_data_pso_arguments_defaults_and_variants(
+    base_cfg: dict[str, Any], tmp_path: Path
+) -> None:
+    """Default call hands run_pso the full pool and pipeline_b; variants change only what is asked."""
+    cfg = json.loads(json.dumps(base_cfg))
+    cfg["paths"]["results"] = str(tmp_path)
+    captured: list[dict[str, Any]] = []
+
+    def fake_run_pso(X, y, cfg_in, **kwargs):
+        captured.append({"columns": list(X.columns), "n": len(X), **kwargs})
+        return {
+            "selected_features": ["f_0", "erc20_most_sent_token_type"]
+            if "erc20_most_sent_token_type" in X.columns
+            else ["f_0", "f_1"],
+            "best_rmse": 0.1,
+            "evaluations": 1,
+            "n_selected": 2,
+        }
+
+    with patch("src.pipeline_b.load_raw", return_value=(_synthetic_b_df(), {})), patch(
+        "src.pipeline_b.run_pso", side_effect=fake_run_pso
+    ):
+        default = build_pipeline_b_data(cfg)
+        minus_proxy = build_pipeline_b_data(
+            cfg, drop_selected=[" ERC20 most sent token type"]
+        )
+        no_token = build_pipeline_b_data(
+            cfg,
+            exclude_columns=[" ERC20 most sent token type", " ERC20_most_rec_token_type"],
+            pso_pipeline="pipeline_b_no_token",
+        )
+
+    all_cols = ["f_0", "f_1", "f_2", "erc20_most_sent_token_type", "erc20_most_rec_token_type"]
+    d_call, m_call, n_call = captured
+    # Default: full pool, original pipeline id, train index hash present, force flag as before
+    assert d_call["columns"] == all_cols
+    assert d_call["pipeline"] == "pipeline_b"
+    assert d_call["force"] is False
+    assert d_call["train_index_hash"] is not None
+    assert default["feature_names"] == ["f_0", "erc20_most_sent_token_type"]
+    assert default["excluded_columns"] == [] and default["dropped_selected"] == []
+
+    # drop_selected: PSO call identical, selection filtered afterwards
+    assert m_call == d_call
+    assert minus_proxy["feature_names"] == ["f_0"]
+    assert minus_proxy["dropped_selected"] == ["erc20_most_sent_token_type"]
+    assert list(minus_proxy["X_train"].columns) == ["f_0"]
+
+    # exclude_columns: smaller pool, distinct pipeline id, same rows/train index hash
+    assert n_call["columns"] == ["f_0", "f_1", "f_2"]
+    assert n_call["pipeline"] == "pipeline_b_no_token"
+    assert n_call["train_index_hash"] == d_call["train_index_hash"]
+    assert n_call["n"] == d_call["n"]
+    assert no_token["excluded_columns"] == [
+        "erc20_most_sent_token_type",
+        "erc20_most_rec_token_type",
+    ]
+    assert no_token["feature_names"] == ["f_0", "f_1"]
+
+
+def test_exclude_columns_requires_distinct_pso_namespace() -> None:
+    """Excluding PSO candidates under the default namespace must not overwrite the B cache."""
+    from src.pipeline_b import build_pipeline_b_data
+
+    with pytest.raises(ValueError, match="distinct pso_pipeline"):
+        build_pipeline_b_data(
+            {"paths": {"data_raw": "non_existent_dir_12345/", "results": "results/"}},
+            exclude_columns=["erc20_most_sent_token_type"],
+        )

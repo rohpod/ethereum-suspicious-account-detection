@@ -15,11 +15,13 @@ import pytest
 from deap import creator, tools
 
 from src.ga import (
+    cast_params_to_spec_types,
     clip_individual,
     decode_individual,
     make_ga_fitness,
     run_budget_probe,
     run_ga,
+    run_paper_params,
 )
 
 
@@ -415,3 +417,138 @@ def test_run_budget_probe(
     assert probe["est_1000_seconds"] > 0.0
     assert probe["est_600_seconds"] > 0.0
     assert "under_30_min" in probe
+
+
+def test_cast_params_to_spec_types(mini_cfg: dict[str, Any]) -> None:
+    """Int-typed search-space params are cast to int, float-typed to float."""
+    typed = cast_params_to_spec_types(
+        "isolation_forest",
+        {"contamination": 0.3, "max_samples": 32.0, "n_estimators": 89.0},
+        mini_cfg,
+    )
+    assert typed == {"contamination": 0.3, "max_samples": 32, "n_estimators": 89}
+    assert isinstance(typed["max_samples"], int)
+    assert isinstance(typed["n_estimators"], int)
+    assert isinstance(typed["contamination"], float)
+
+    xgb = cast_params_to_spec_types(
+        "xgboost", {"n_estimators": 79.0, "max_depth": 5, "learning_rate": 1, "extra": "x"}, mini_cfg
+    )
+    assert isinstance(xgb["n_estimators"], int) and isinstance(xgb["max_depth"], int)
+    assert isinstance(xgb["learning_rate"], float)
+    assert xgb["extra"] == "x"
+
+
+def test_run_paper_params_on_synthetic_data(
+    mini_cfg: dict[str, Any],
+    synthetic_train_data: tuple[pd.DataFrame, pd.Series],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run_paper_params evaluates paper hyperparameters per feature set, building data once each."""
+    monkeypatch.setattr("src.ga.find_latest_phase1_5_results", lambda *a, **k: None)
+    X, y = synthetic_train_data
+    X_train, X_test = X.iloc[::2].reset_index(drop=True), X.iloc[1::2].reset_index(drop=True)
+    y_train, y_test = y.iloc[::2].reset_index(drop=True), y.iloc[1::2].reset_index(drop=True)
+
+    cfg = json.loads(json.dumps(mini_cfg))
+    cfg["paths"]["results"] = str(tmp_path)
+    cfg["paper_results"] = {
+        "ga_params": {
+            "xgboost": {"n_estimators": 15, "max_depth": 4.0, "learning_rate": 0.3},
+            "svm": {"C": 10.92, "gamma": 0.5},
+            # float-valued ints would crash sklearn if not cast
+            "isolation_forest": {"contamination": 0.3, "max_samples": 32.0, "n_estimators": 20.0},
+        },
+        "ga": {"xgboost": {"accuracy": 0.992, "mae": 0.01}},
+    }
+
+    calls: list[str] = []
+
+    def builder(cfg_in: dict[str, Any], feature_set: str = "pso") -> dict[str, Any]:
+        calls.append(feature_set)
+        cols = list(X.columns) if feature_set == "pso" else ["feat_0", "feat_1"]
+        return {
+            "X_train": X_train[cols],
+            "X_test": X_test[cols],
+            "y_train": y_train,
+            "y_test": y_test,
+            "feature_names": cols,
+            "smote_report": {},
+            "split_report": {"test_rows": len(y_test)},
+        }
+
+    res = run_paper_params(cfg, data_builder=builder)
+
+    assert calls == ["pso", "table2"]
+    results = res["payload"]["results"]
+    assert set(results) == {"pso", "table2"}
+    assert results["pso"]["feature_count"] == 4
+    assert results["table2"]["feature_count"] == 2
+    for fres in results.values():
+        assert set(fres["models"]) == {"xgboost", "svm", "isolation_forest"}
+        assert all(chk["passed"] for chk in fres["consistency_checks"])
+        for mres in fres["models"].values():
+            assert mres["metrics"]["n_test"] == len(y_test)
+            assert set(mres["paper_orientation"]) == {"precision", "recall", "f1"}
+    used = results["pso"]["models"]["isolation_forest"]["params_used"]
+    assert used["max_samples"] == 32 and isinstance(used["max_samples"], int)
+    assert isinstance(results["pso"]["models"]["xgboost"]["params_used"]["max_depth"], int)
+    xgb_cmp = results["pso"]["models"]["xgboost"]["paper_comparison"]
+    assert xgb_cmp["deltas_to_paper_metrics"]["accuracy"] is not None
+
+    out = res["out_file"]
+    assert out.name.startswith("phase1_9_paper_params_")
+    assert out.parent == tmp_path
+    written = json.loads(out.read_text())
+    assert "results" in written and "timings_seconds" in written
+
+
+def test_run_paper_params_missing_params_raises(
+    mini_cfg: dict[str, Any],
+    synthetic_train_data: tuple[pd.DataFrame, pd.Series],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A model without a paper_results.ga_params entry raises ValueError."""
+    monkeypatch.setattr("src.ga.find_latest_phase1_5_results", lambda *a, **k: None)
+    X, y = synthetic_train_data
+    cfg = json.loads(json.dumps(mini_cfg))
+    cfg["paths"]["results"] = str(tmp_path)
+    cfg["paper_results"] = {"ga_params": {}}
+
+    def builder(cfg_in: dict[str, Any], feature_set: str = "pso") -> dict[str, Any]:
+        return {
+            "X_train": X, "X_test": X, "y_train": y, "y_test": y,
+            "feature_names": list(X.columns), "smote_report": {}, "split_report": {},
+        }
+
+    with pytest.raises(ValueError, match="ga_params"):
+        run_paper_params(cfg, data_builder=builder, feature_sets=("pso",))
+
+
+def test_cli_requires_model_unless_paper_params(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without --model and without --paper-params the CLI exits with a usage error."""
+    from src.ga import main
+
+    monkeypatch.setattr("sys.argv", ["ga"])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+
+
+def test_config_ga_uses_paper_five_fold_and_pso_stays_three() -> None:
+    """GA fitness uses the paper's 5-fold CV; PSO fitness keeps 3 folds; Table 8 MAE is present."""
+    import yaml
+
+    with open("config/config.yaml", "r", encoding="utf-8") as f:
+        real_cfg = yaml.safe_load(f)
+    assert real_cfg["ga"]["cv_folds"] == 5
+    assert real_cfg["pso"]["fitness"]["cv_folds"] == 3
+    default = real_cfg["paper_results"]["default"]
+    assert (default["xgboost"]["mae"], default["svm"]["mae"], default["isolation_forest"]["mae"]) == (
+        0.03,
+        0.26,
+        0.30,
+    )
+    assert real_cfg["diagnostics"]["token_proxy_column"] == " ERC20 most sent token type"

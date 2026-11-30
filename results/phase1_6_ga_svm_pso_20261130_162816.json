@@ -1,0 +1,712 @@
+{
+  "timestamp": "20261130_162816",
+  "config": {
+    "seed": 42,
+    "paths": {
+      "data_raw": "data/",
+      "results": "results/"
+    },
+    "data": {
+      "filename": "transaction_dataset.csv",
+      "label_column": "FLAG",
+      "suspicious_label": 1,
+      "id_columns": [
+        "Unnamed: 0",
+        "Index",
+        "Address"
+      ],
+      "categorical_columns": [
+        " ERC20 most sent token type",
+        " ERC20_most_rec_token_type"
+      ]
+    },
+    "cleaning": {
+      "policy": "drop_numeric_missing",
+      "deduplicate": false
+    },
+    "scaling": {
+      "method": "zscore"
+    },
+    "paper_reference": {
+      "rows": 9841,
+      "benign": 7663,
+      "suspicious": 2178,
+      "features_text": 49,
+      "features_table_a2": 45,
+      "cleaned_rows": 8990,
+      "cleaned_benign": 7662,
+      "cleaned_suspicious": 1328,
+      "dropped_rows": 851,
+      "smote_rows": 15324,
+      "train": 12259,
+      "test": 3065,
+      "test_benign": 1544,
+      "test_suspicious": 1521
+    },
+    "models": {
+      "xgboost": {
+        "objective": "binary:logistic",
+        "subsample": 1.0,
+        "defaults": {
+          "n_estimators": 100,
+          "gamma": 0.0,
+          "min_child_weight": 1,
+          "colsample_bytree": 1.0,
+          "max_depth": 6,
+          "reg_lambda": 1.0,
+          "learning_rate": 0.3
+        }
+      },
+      "svm": {
+        "kernel": "rbf",
+        "defaults": {
+          "C": 0.1,
+          "gamma": 0.1
+        }
+      },
+      "isolation_forest": {
+        "defaults": {
+          "contamination": 0.1,
+          "max_samples": 256,
+          "n_estimators": 100
+        }
+      },
+      "cart": {
+        "criterion": "gini",
+        "max_depth": null,
+        "min_samples_split": 2,
+        "min_samples_leaf": 1
+      },
+      "lof": {
+        "n_neighbors": 20,
+        "contamination": "auto",
+        "novelty": true
+      }
+    },
+    "pso": {
+      "iterations": 50,
+      "inertia_decay": 0.99,
+      "swarm_size": 30,
+      "c1": 2.0,
+      "c2": 2.0,
+      "w_initial": 0.9,
+      "seg": 10,
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "select_threshold": 0.5,
+      "empty_subset_fitness": 1.0,
+      "fitness": {
+        "model": "decision_tree",
+        "cv_folds": 3,
+        "metric": "rmse_hard_labels",
+        "smote_in_fold": false
+      },
+      "use_cache": true,
+      "table2_columns": [
+        "avg_min_between_received_tnx",
+        "time_diff_between_first_and_last_mins",
+        "sent_tnx",
+        "received_tnx",
+        "unique_received_from_addresses",
+        "unique_sent_to_addresses",
+        "avg_val_sent",
+        "total_transactions_including_tnx_to_create_contract",
+        "total_erc20_tnxs",
+        "erc20_total_ether_sent",
+        "erc20_min_val_sent",
+        "erc20_max_val_sent",
+        "erc20_avg_val_sent"
+      ],
+      "table2_ambiguous": {
+        "Unique ERC20 Sent address": [
+          "erc20_uniq_sent_addr",
+          "erc20_uniq_sent_addr_1"
+        ]
+      }
+    },
+    "features": {
+      "table2_reference": [
+        "avg_min_between_received_tnx",
+        "time_diff_between_first_and_last_mins",
+        "sent_tnx",
+        "received_tnx",
+        "unique_received_from_addresses",
+        "unique_sent_to_addresses",
+        "avg_val_sent",
+        "total_transactions_including_tnx_to_create_contract",
+        "total_erc20_tnxs",
+        "erc20_total_ether_sent",
+        "erc20_uniq_sent_addr",
+        "erc20_min_val_sent",
+        "erc20_max_val_sent",
+        "erc20_avg_val_sent"
+      ]
+    },
+    "smote": {
+      "k_neighbors": 5,
+      "sampling_strategy": "auto"
+    },
+    "split": {
+      "test_size": 0.2,
+      "shuffle": true,
+      "stratify": false
+    },
+    "ga": {
+      "population": 50,
+      "generations": 20,
+      "cxpb": 0.5,
+      "mutpb": 0.2,
+      "indpb": 0.2,
+      "sigma_fraction": 0.1,
+      "blend_alpha": 0.5,
+      "cv_folds": 5,
+      "metric": "accuracy",
+      "smote_in_fold": false,
+      "use_cache": true,
+      "search_spaces": {
+        "xgboost": [
+          {
+            "name": "n_estimators",
+            "type": "int",
+            "bounds": [
+              10,
+              300
+            ]
+          },
+          {
+            "name": "gamma",
+            "type": "float",
+            "bounds": [
+              0.0,
+              5.0
+            ]
+          },
+          {
+            "name": "min_child_weight",
+            "type": "float",
+            "bounds": [
+              1.0,
+              10.0
+            ]
+          },
+          {
+            "name": "colsample_bytree",
+            "type": "float",
+            "bounds": [
+              0.3,
+              1.0
+            ]
+          },
+          {
+            "name": "max_depth",
+            "type": "int",
+            "bounds": [
+              3,
+              10
+            ]
+          },
+          {
+            "name": "reg_lambda",
+            "type": "float",
+            "bounds": [
+              0.0,
+              10.0
+            ]
+          },
+          {
+            "name": "learning_rate",
+            "type": "float",
+            "bounds": [
+              0.01,
+              1.0
+            ]
+          }
+        ],
+        "svm": [
+          {
+            "name": "C",
+            "type": "log10_float",
+            "bounds": [
+              -2.0,
+              2.0
+            ]
+          },
+          {
+            "name": "gamma",
+            "type": "log10_float",
+            "bounds": [
+              -3.0,
+              1.30103
+            ]
+          }
+        ],
+        "isolation_forest": [
+          {
+            "name": "contamination",
+            "type": "float",
+            "bounds": [
+              0.01,
+              0.5
+            ]
+          },
+          {
+            "name": "max_samples",
+            "type": "int",
+            "bounds": [
+              64,
+              2048
+            ]
+          },
+          {
+            "name": "n_estimators",
+            "type": "int",
+            "bounds": [
+              50,
+              300
+            ]
+          }
+        ]
+      }
+    },
+    "diagnostics": {
+      "token_proxy_column": " ERC20 most sent token type"
+    },
+    "paper_results": {
+      "default": {
+        "xgboost": {
+          "accuracy": 0.975,
+          "precision": 0.97,
+          "recall": 0.98,
+          "f1": 0.975,
+          "auc": 0.97,
+          "mae": 0.03
+        },
+        "svm": {
+          "accuracy": 0.744,
+          "precision": 0.826,
+          "recall": 0.713,
+          "f1": 0.765,
+          "auc": 0.71,
+          "mae": 0.26
+        },
+        "isolation_forest": {
+          "accuracy": 0.694,
+          "precision": 0.732,
+          "recall": 0.683,
+          "f1": 0.707,
+          "auc": 0.53,
+          "mae": 0.3
+        }
+      },
+      "ga_params": {
+        "xgboost": {
+          "n_estimators": 79,
+          "gamma": 0.28,
+          "min_child_weight": 1.94,
+          "colsample_bytree": 0.58,
+          "max_depth": 5,
+          "reg_lambda": 0.77,
+          "learning_rate": 0.55
+        },
+        "svm": {
+          "C": 10.92,
+          "gamma": 13.262
+        },
+        "isolation_forest": {
+          "contamination": 0.3,
+          "max_samples": 1000,
+          "n_estimators": 89
+        }
+      },
+      "ga": {
+        "xgboost": {
+          "accuracy": 0.992,
+          "precision": 0.992,
+          "recall": 0.993,
+          "f1": 0.992,
+          "auc": 0.99,
+          "mae": 0.01
+        },
+        "svm": {
+          "accuracy": 0.87,
+          "precision": 0.869,
+          "recall": 0.872,
+          "f1": 0.87,
+          "auc": 0.86,
+          "mae": 0.13
+        },
+        "isolation_forest": {
+          "accuracy": 0.824,
+          "precision": 0.824,
+          "recall": 0.827,
+          "f1": 0.825,
+          "auc": 0.79,
+          "mae": 0.18
+        }
+      },
+      "table10": {
+        "xgboost_ga": {
+          "method": "Our Proposed Framework",
+          "algorithm": "XGBoost with GA",
+          "reference": "El-Attar et al. [ours]",
+          "accuracy": 0.992,
+          "mae": 0.01,
+          "precision": 0.992,
+          "recall": 0.993,
+          "f1": 0.992,
+          "auc": 0.99,
+          "std_of_accuracy": 0.109
+        },
+        "lof": {
+          "method": "Fangfang et al.",
+          "algorithm": "LOF",
+          "reference": "[12]",
+          "accuracy": 0.949,
+          "mae": 0.06,
+          "precision": 0.946,
+          "recall": 0.954,
+          "f1": 0.949,
+          "auc": 0.94,
+          "std_of_accuracy": 0.103
+        },
+        "cart": {
+          "method": "Saxena et al.",
+          "algorithm": "CART",
+          "reference": "[14]",
+          "accuracy": 0.81,
+          "mae": 0.22,
+          "precision": 0.813,
+          "recall": 0.81,
+          "f1": 0.809,
+          "auc": 0.81,
+          "std_of_accuracy": 0.035
+        },
+        "xgboost_default": {
+          "method": "Alarab et al.",
+          "algorithm": "XGBoost",
+          "reference": "[16]",
+          "accuracy": 0.975,
+          "mae": 0.03,
+          "precision": 0.97,
+          "recall": 0.98,
+          "f1": 0.975,
+          "auc": 0.97,
+          "std_of_accuracy": 0.107
+        }
+      }
+    },
+    "pipeline_b": {
+      "pso": {
+        "fitness": {
+          "smote_in_fold": true
+        }
+      },
+      "split": {
+        "stratify": true
+      }
+    },
+    "pipeline_b_ga": {
+      "ga": {
+        "smote_in_fold": true,
+        "metric": "f1_suspicious"
+      }
+    }
+  },
+  "model": "svm",
+  "feature_set": "pso",
+  "search_space": [
+    {
+      "name": "C",
+      "type": "log10_float",
+      "bounds": [
+        -2.0,
+        2.0
+      ]
+    },
+    {
+      "name": "gamma",
+      "type": "log10_float",
+      "bounds": [
+        -3.0,
+        1.30103
+      ]
+    }
+  ],
+  "best_individual": [
+    2.0,
+    1.004520826636398
+  ],
+  "best_params": {
+    "C": 100.0,
+    "gamma": 10.10463956268957
+  },
+  "best_fitness_cv_accuracy": 0.9876010923397114,
+  "total_evaluations": 629,
+  "logbook": [
+    {
+      "gen": 0,
+      "nevals": 50,
+      "avg": 0.9405005028410018,
+      "std": 0.044397509416913894,
+      "min": 0.821762765538985,
+      "max": 0.987111396420411
+    },
+    {
+      "gen": 1,
+      "nevals": 33,
+      "avg": 0.9356501897218101,
+      "std": 0.07411049621280727,
+      "min": 0.5165999428937684,
+      "max": 0.987111396420411
+    },
+    {
+      "gen": 2,
+      "nevals": 25,
+      "avg": 0.9375589601873723,
+      "std": 0.04348072152590547,
+      "min": 0.836364289836089,
+      "max": 0.987111396420411
+    },
+    {
+      "gen": 3,
+      "nevals": 32,
+      "avg": 0.9422445424612785,
+      "std": 0.03728528991307186,
+      "min": 0.8367720203425975,
+      "max": 0.9863771354103228
+    },
+    {
+      "gen": 4,
+      "nevals": 26,
+      "avg": 0.9509450981488397,
+      "std": 0.03624070583642568,
+      "min": 0.8367720203425975,
+      "max": 0.9867852985397978
+    },
+    {
+      "gen": 5,
+      "nevals": 28,
+      "avg": 0.9469040215965384,
+      "std": 0.0355511552255182,
+      "min": 0.8367720203425975,
+      "max": 0.9868667980509336
+    },
+    {
+      "gen": 6,
+      "nevals": 35,
+      "avg": 0.9381153752205545,
+      "std": 0.03802085142446119,
+      "min": 0.862957157680422,
+      "max": 0.9869483973981389
+    },
+    {
+      "gen": 7,
+      "nevals": 30,
+      "avg": 0.9486464598462659,
+      "std": 0.030793485072929803,
+      "min": 0.883921933518496,
+      "max": 0.9876010923397114
+    },
+    {
+      "gen": 8,
+      "nevals": 34,
+      "avg": 0.9492517612746536,
+      "std": 0.027640598629882104,
+      "min": 0.8849826584747843,
+      "max": 0.9850723778222825
+    },
+    {
+      "gen": 9,
+      "nevals": 23,
+      "avg": 0.9454618656166573,
+      "std": 0.031595018062714815,
+      "min": 0.8674436575143615,
+      "max": 0.9836855217066909
+    },
+    {
+      "gen": 10,
+      "nevals": 21,
+      "avg": 0.9500446213983308,
+      "std": 0.029723874345429734,
+      "min": 0.8674436575143615,
+      "max": 0.9830328933224978
+    },
+    {
+      "gen": 11,
+      "nevals": 32,
+      "avg": 0.9327104221534905,
+      "std": 0.07182053650863418,
+      "min": 0.5002039318106336,
+      "max": 0.9830328933224978
+    },
+    {
+      "gen": 12,
+      "nevals": 26,
+      "avg": 0.9433637866623005,
+      "std": 0.0383985881387725,
+      "min": 0.8375878474212011,
+      "max": 0.9830328933224978
+    },
+    {
+      "gen": 13,
+      "nevals": 34,
+      "avg": 0.9362442056809386,
+      "std": 0.07334128299784254,
+      "min": 0.5002039318106336,
+      "max": 0.9836854218706218
+    },
+    {
+      "gen": 14,
+      "nevals": 32,
+      "avg": 0.9490315362175308,
+      "std": 0.037173676925355593,
+      "min": 0.8374246154481009,
+      "max": 0.9835223230122805
+    },
+    {
+      "gen": 15,
+      "nevals": 32,
+      "avg": 0.9439724585563838,
+      "std": 0.07072815187983277,
+      "min": 0.5002039318106336,
+      "max": 0.9835223230122805
+    },
+    {
+      "gen": 16,
+      "nevals": 29,
+      "avg": 0.9597045444713115,
+      "std": 0.02201970906619981,
+      "min": 0.8727459844269043,
+      "max": 0.9832776580854237
+    },
+    {
+      "gen": 17,
+      "nevals": 27,
+      "avg": 0.9614828957518422,
+      "std": 0.02245763295283584,
+      "min": 0.8816373847475779,
+      "max": 0.98637746819722
+    },
+    {
+      "gen": 18,
+      "nevals": 24,
+      "avg": 0.9672925077023526,
+      "std": 0.018055744396115205,
+      "min": 0.9212826206036354,
+      "max": 0.9836855217066909
+    },
+    {
+      "gen": 19,
+      "nevals": 21,
+      "avg": 0.967414852811683,
+      "std": 0.017077236738533893,
+      "min": 0.9252795576330332,
+      "max": 0.9836855217066909
+    },
+    {
+      "gen": 20,
+      "nevals": 35,
+      "avg": 0.9691001395708247,
+      "std": 0.014583589247796605,
+      "min": 0.9267479132597607,
+      "max": 0.9843379836974355
+    }
+  ],
+  "test_metrics": {
+    "n_test": 3065,
+    "class_counts": {
+      "0": 1530,
+      "1": 1535
+    },
+    "confusion_matrix": [
+      [
+        1514,
+        16
+      ],
+      [
+        19,
+        1516
+      ]
+    ],
+    "tn": 1514,
+    "fp": 16,
+    "fn": 19,
+    "tp": 1516,
+    "accuracy": 0.9885807504078303,
+    "mae": 0.011419249592169658,
+    "precision": 0.9895561357702349,
+    "recall": 0.9876221498371336,
+    "f1": 0.9885881969351158,
+    "precision_benign": 0.9876060013046314,
+    "recall_benign": 0.9895424836601308,
+    "f1_benign": 0.9885732941560561,
+    "macro_precision": 0.9885810685374332,
+    "macro_recall": 0.9885823167486322,
+    "macro_f1": 0.988580745545586,
+    "mcc": 0.9771633852852681,
+    "roc_auc": 0.9974064848523557,
+    "pr_auc": 0.9944587837077293
+  },
+  "default_comparison": {
+    "default_metrics": {
+      "accuracy": 0.9376835236541599,
+      "precision": 0.9274809160305344,
+      "recall": 0.9498371335504886,
+      "f1": 0.9385259092372062,
+      "roc_auc": 0.9697839092205829,
+      "mae": 0.06231647634584013
+    },
+    "deltas_to_default": {
+      "accuracy": 0.05089722675367048,
+      "precision": 0.06207521973970054,
+      "recall": 0.03778501628664499,
+      "f1": 0.05006228769790955,
+      "roc_auc": 0.02762257563177284,
+      "mae": -0.05089722675367047
+    }
+  },
+  "paper_comparison": {
+    "paper_reported_metrics": {
+      "accuracy": 0.87,
+      "precision": 0.869,
+      "recall": 0.872,
+      "f1": 0.87,
+      "auc": 0.86,
+      "mae": 0.13
+    },
+    "deltas_to_paper_metrics": {
+      "accuracy": 0.11858075040783034,
+      "precision": 0.12055613577023494,
+      "recall": 0.11562214983713359,
+      "f1": 0.1185881969351158,
+      "auc": 0.13740648485235574,
+      "mae": -0.11858075040783035
+    },
+    "paper_reported_params": {
+      "C": 10.92,
+      "gamma": 13.262
+    },
+    "our_tuned_params": {
+      "C": 100.0,
+      "gamma": 10.10463956268957
+    }
+  },
+  "consistency_checks": [
+    {
+      "name": "accuracy_recomputed_matches_reported",
+      "passed": true,
+      "detail": "All models have recomputed accuracy matching reported accuracy within tolerance 0.001."
+    },
+    {
+      "name": "test_counts_match_expected",
+      "passed": true,
+      "detail": "All models match expected test set counts: {'n_test': 3065, 0: 1530, 1: 1535}"
+    }
+  ],
+  "timings_seconds": {
+    "ga_optimization": 2444.9300179481506,
+    "test_fit_predict": 1.052562952041626
+  }
+}

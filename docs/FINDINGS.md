@@ -11,9 +11,9 @@
   - Class distribution: 7,662 benign (0), 2,179 suspicious (1).
   - Feature count: 47 candidate features (45 numeric, 2 categorical token types); 3 identifier columns (`unnamed_0`, `index`, `address`); 1 label (`flag`).
   - Columns minus Address and FLAG: 49. (The idea that the paper's reported 49 features derives from `51 - Address - FLAG` remains an unconfirmed hypothesis).
-  - Missingness: 22,635 missing cells across 25 columns. 2,720 rows with any missing value (1,891 benign, 829 suspicious).
+  - Missingness: 22,635 missing cells across 25 columns. 2,720 rows with any missing value (1,891 benign, 829 suspicious). *Correction (2026-11-30): these pandas counts include the real token name `None`, which pandas parses as missing. Literal empty cells touch 860 rows (31 benign, 829 suspicious); see the Phase 1.9 entry.*
   - Label-linked missingness: Exactly 829 rows have missing values across all 23 numeric ERC20 features, and 100% of these rows (829/829) belong to the suspicious class (FLAG = 1). Conversely, the 1,891 benign rows with NaNs have missing values exclusively in the two categorical token columns.
-  - Categorical token columns: `'erc20_most_sent_token_type'` (2,697 NaNs, 1,191 whitespace-only, 4,399 '0's) and `'erc20_most_rec_token_type'` (871 NaNs, 21 whitespace-only, 4,399 '0's).
+  - Categorical token columns: `'erc20_most_sent_token_type'` (2,697 NaNs, 1,191 whitespace-only, 4,399 '0's) and `'erc20_most_rec_token_type'` (871 NaNs, 21 whitespace-only, 4,399 '0's). *Correction (2026-11-30): the NaN counts are 841 empty + 1,856 `None` and 851 empty + 20 `None`.*
   - Duplicate addresses: 25 duplicate addresses (50 rows total, all with FLAG = 0; 0 cross-label conflicts).
   - Duplicate feature vectors: 546 duplicate feature+label vectors (excluding ID columns).
   - Constant columns: 7 features have zero variance (all 0.0 across all non-null entries).
@@ -34,13 +34,13 @@
   - Target comparison: Benign count matches paper Section 4.2.4 (7,662) exactly ($\Delta = 0$). Cleaned suspicious count is 1,350 vs paper's 1,328 ($\Delta = +22$). Dropped rows count is 829 vs paper's 851 ($\Delta = -22$).
   - Missingness structure: Exactly 829 rows dropped, all belonging to class 1 (suspicious). Missingness in the 23 numeric ERC20 features is all-or-nothing (every dropped row has all 23 numeric ERC20 columns NaN). Including the 2 token columns, this confirms the paper's count of "25 features" with missing data.
   - Label proxy: Dropping numeric NaNs removes exclusively suspicious accounts (100% suspicious, 0% benign), confirming that missingness is heavily label-linked (critical context for Phase 3.1).
-  - Naive dropna impact: Naive `df.dropna()` drops 2,720 rows leaving only 7,121 rows (5,771 benign, 1,350 suspicious), erroneously removing 1,891 benign accounts due to missing token names.
+  - Naive dropna impact: Naive `df.dropna()` drops 2,720 rows leaving only 7,121 rows (5,771 benign, 1,350 suspicious), erroneously removing 1,891 benign accounts due to missing token names. *Correction (2026-11-30): most of those 1,891 rows hold the token name `None`, not a missing value; only 31 benign rows have a literal empty cell.*
   - Duplicates: On raw data, duplicate feature vectors by class: all 47 features = 523 suspicious, 23 benign; numeric 45 features = 523 suspicious, 30 benign. On cleaned data: all 47 features = 243 suspicious, 23 benign; numeric 45 features = 243 suspicious, 30 benign (important note for Phase 2.0).
   - Scaler check: 7 constant columns remain and scale cleanly to 0.0 with 0 NaNs (`scale_ = 1.0`). Non-constant columns: max $|mean| = 1.39 \times 10^{-16}$, min std $= 1.0$, max std $= 1.0$.
   - Pipeline runtime: 0.094s total (load 0.033s, split 0.004s, clean 0.027s, encode 0.016s, scale 0.013s).
 - **Surprise:**
   1. Section 3 Items 3 & 4 confirmed: Cleaning removes exclusively suspicious accounts (829 lost from suspicious, 0 from benign), confirming Item 3. The class count shift between raw (7,662/2,179) and post-cleaning (7,662/1,350) is driven entirely by suspicious account loss, confirming Item 4.
-  2. Unexplained +22 suspicious gap: The paper reports 1,328 suspicious accounts after cleaning (851 dropped). The CSV has 1,350 suspicious accounts remaining after dropping all numeric NaNs, leaving an unexplained difference of 22 suspicious accounts.
+  2. Unexplained +22 suspicious gap: The paper reports 1,328 suspicious accounts after cleaning (851 dropped). The CSV has 1,350 suspicious accounts remaining after dropping all numeric NaNs, leaving an unexplained difference of 22 suspicious accounts. *Superseded (2026-11-30): the 851 is explained; see the Phase 1.9 entry.*
   3. Paper claim of duplicate removal NOT confirmed: The paper claims duplicate addresses were removed in Section 4.1. However, 25 duplicate address pairs (50 rows, all benign) remain in the CSV; removing them would drop benign rows to 7,637, contradicting the paper's post-cleaning count of 7,662 benign accounts.
 
 ## 2026-10-04: Phase 1.3 Confusion matrix audit and evaluation harness verification
@@ -312,6 +312,61 @@
   3. Large SVM GA gain: GA tuning yields substantial gains for SVM, lifting test accuracy from 0.9196 to 0.9795, F1 from 0.7800 to 0.9350, and PR-AUC from 0.6112 to 0.9904, correctly identifying 266 of 270 suspicious accounts with 33 false positives.
   4. Isolation Forest contamination pinned to ceiling: Optimizing unsupervised IF for `f1_suspicious` pushes contamination to the search ceiling (0.4979). Because ROC-AUC (0.1957) is below 0.5, indicating an inverted ranking of anomaly scores relative to suspicious labels, predicting more anomalies flags 1,029 false positives and causes test accuracy to drop to 0.3172 (far below the 0.8502 baseline).
 
+## 2026-11-30: Phase 1.9 Paper-alignment reruns (5-fold GA, paper's parameters, Table 2 GA, token proxy)
+
+- **What:** Reran every GA with stratified 5-fold CV for fitness (Pipeline A on PSO and Table 2 features, rung L1, rung B), evaluated the paper's published tuned hyperparameters, and measured the token label-proxy column. Changes and reasons: `docs/PIPELINE_A_PLAN.md`. Results:
+  - Pipeline A defaults: `results/phase1_5_pipeline_a_defaults_20261130_153528.json`
+  - Pipeline A GA, PSO features: `results/phase1_6_ga_{xgboost,svm,isolation_forest}_pso_20261130_*.json`
+  - Pipeline A GA, Table 2 features: `results/phase1_6_ga_{xgboost,svm,isolation_forest}_table2_20261130_*.json`
+  - Paper's parameters: `results/phase1_9_paper_params_20261130_181020.json`
+  - Baselines: `results/phase1_7_baselines_20261130_181022.json`
+  - Benchmark: `results/phase1_8_benchmark_20261130_181023.{json,csv,md}`
+  - Ladder: `results/phase2_0b_pipeline_b_ladder_20261130_181027.json`, `results/phase2_0c_ga_{l1_xgboost,b_xgboost,b_svm,b_isolation_forest}_20261130_*.json`, `results/phase2_0d_ladder_benchmark_20261130_191432.{json,csv,md}`
+  - Token proxy: `results/phase1_9_token_proxy_20261130_191431.json`
+- **Why:** Paper Section 5 gives "stratified 5-fold cross-validation", the only fold count in the paper; we had used 3. Testing the paper's own hyperparameters separates pipeline differences from GA-search differences. The token column needed measuring because PSO selected it and it behaves as a label proxy.
+- **Number:**
+  - Unchanged (checked against the previous run): PSO caches (hashes match, PSO not rerun), Pipeline A split 1,530 / 1,535, default XGBoost matrix `[[1529, 1], [9, 1526]]`, all default, CART and LOF metrics on A, L1 and B. All consistency checks passed; 126 tests pass, 1 skipped.
+  - 5-fold vs previous 3-fold GA (test accuracy; F1 for L1/B):
+
+    | Model | Rung | 3-fold | 5-fold | Best params (5-fold) |
+    |---|---|---|---|---|
+    | XGBoost | A (PSO) | 0.9971 | 0.9971 | n_estimators 300, max_depth 9, lr 0.256, colsample 0.717, reg_lambda 3.04 |
+    | SVM | A (PSO) | 0.9883 | 0.9886 | C 100 (upper bound), gamma 10.10 |
+    | Isolation Forest | A (PSO) | 0.4897 | 0.4891 | contamination 0.01 (lower bound), max_samples 64, n_estimators 177 |
+    | XGBoost | L1 (F1) | 0.9762 | 0.9835 | n_estimators 130, max_depth 6, lr 0.207 |
+    | XGBoost | B (F1) | 0.9706 | 0.9834 | n_estimators 183, max_depth 10, lr 0.589 |
+    | SVM | B (F1) | 0.9350 | 0.9252 | C 43.66, gamma 0.769 |
+    | Isolation Forest | B (F1) | 0.0995 | 0.0980 | contamination 0.497 (near ceiling), max_samples 64 |
+
+    XGBoost on A has the same accuracy but a different matrix (3 FP, 6 FN; previously 0 FP, 9 FN). Every move on A is under 0.001, i.e. 1-2 test rows. On B, XGBoost F1 rises 0.0128 and SVM F1 falls 0.0098 (accuracy 0.9795 -> 0.9762). The paper's ranking XGBoost > SVM > IF still holds on every rung.
+  - GA on Table 2 features (Pipeline A): XGBoost 0.9912, SVM 0.9651 (C 100, gamma 20, both upper bounds), IF 0.4894. The ranking holds here too.
+  - Paper's tuned hyperparameters (Tables 5-7) trained on our data:
+
+    | Model | Paper (Table 9) | PSO features | Table 2 features | Our GA (PSO) |
+    |---|---|---|---|---|
+    | XGBoost | 0.992 | 0.9954 | 0.9889 | 0.9971 |
+    | SVM | 0.87 | 0.9883 | 0.9067 | 0.9886 |
+    | Isolation Forest | 0.824 | 0.3560 | 0.3533 | 0.4891 |
+
+    The paper's SVM parameters score the same as our GA's on PSO features (0.9883 vs 0.9886), so the gap to the paper's 0.87 does not come from GA search. The paper's IF parameters (contamination 0.3) score worse than the default.
+  - L1 vs B tuning estimate: L1 inner-CV F1 0.9954 vs test 0.9835 (-0.0119, optimistic, as before); B inner-CV 0.9766 vs test 0.9834 (+0.0067; slightly pessimistic now, previously -0.0004).
+  - Token proxy (Pipeline A cleaned data): `erc20_most_sent_token_type` is blank for 1,191 suspicious and 0 benign rows, `0` for 0 suspicious and 4,399 benign, `None` or empty for 0 suspicious and 1,868 benign. The single rule "blank means suspicious" reaches accuracy 0.9824 / F1 0.9374 on A's cleaned data and 0.9895 / F1 0.9635 on B's test set, above default SVM on B (F1 0.7800).
+  - Token impact on default models:
+
+    | Variant | A XGBoost acc | A SVM acc | B XGBoost F1 | B SVM F1 | B CART F1 |
+    |---|---|---|---|---|---|
+    | current PSO features (A 22, B 22) | 0.9967 | 0.9377 | 0.9815 | 0.7800 | 0.9441 |
+    | minus the proxy column (21) | 0.9876 | 0.7057 | 0.9481 | 0.4511 | 0.8728 |
+    | PSO rerun without both token columns (A 23, B 26) | 0.9915 | 0.6728 | 0.9478 | 0.3983 | 0.9025 |
+
+    PSO's best RMSE without token columns: A 0.1672 (with: 0.0976), B 0.1780 (with: 0.1033). Paper: 0.3443.
+- **Surprise:**
+  1. The paper's cleaning count is explained. `ERC20_most_rec_token_type` has exactly 851 empty cells, and exactly 25 columns contain empty cells, matching Section 4.2.1's "851 instances of missing data across 25 features"; 9,841 - 851 = 8,990. Dropping them leaves 7,640 benign / 1,350 suspicious, while Section 4.2.4 says 7,662 / 1,328. The 22 rows are benign, not suspicious; 1,328 looks like 8,990 - 7,662 (inference). Sections 4.2.4-4.2.5 (15,324, 12,259 / 3,065) need all 7,662 benign rows, so the paper's numbers cannot all hold on one dataset. We keep 9,012 rows as a deliberate deviation.
+  2. Our earlier NaN counts were wrong. pandas parses the real token name `None` as missing: the 2,697 / 871 NaNs are 841 empty + 1,856 `None` and 851 empty + 20 `None`. Literal empties touch 860 rows (31 benign, 829 suspicious), not 2,720 (1,891 benign). The Phase 1.1 and 1.2 entries carry correction notes.
+  3. The token column is a label proxy. XGBoost barely notices its removal (A -0.0091 accuracy, B -0.0334 F1), but default SVM loses 0.23 accuracy on A and 0.33 F1 on B. Pipeline B also selected it, so B's SVM and CART baselines are inflated by it. Removing the token columns also moves PSO's RMSE towards the paper's 0.3443, so the paper's PSO may not have had this proxy.
+  4. Isolation Forest does not fit the paper's numbers under any setting we tried. At contamination 0.1 and 0.3 a random split should flag about 10% and 30% of test rows (ours flags 10.9% at default), yet the paper's IF matrices split about 46/54 and 50/50 across predicted classes. Recorded, not tuned towards.
+  5. Paper-orientation precision/recall (Eq. 13-14 applied to Tables 8-9) is now reported beside the suspicious-class reading in `phase1_8_benchmark`. For Table 10 rows (CART, LOF) applying the paper orientation is an assumption: those numbers come from other papers.
+
 ## Paper inconsistencies status
 
 Audit of all 13 paper inconsistencies from PLAN.md Section 3 assessed against findings through Phase 2.0:
@@ -319,14 +374,14 @@ Audit of all 13 paper inconsistencies from PLAN.md Section 3 assessed against fi
 1. **SMOTE contradiction (Section 5 says SMOTE on training folds only, but counts 15,324 and 12,259/3,065 split imply SMOTE before split):** **Confirmed.** Published dataset counts (15,324 total; 12,259 train / 3,065 test) are replicated exactly ($\Delta = 0$) when SMOTE precedes the split (contaminating Pipeline A test data with 40.62% synthetic accounts), whereas fold-wise SMOTE in Pipeline B produces 1,803 natural test accounts.
 2. **Leakage order (Scaling, PSO on whole dataset, and SMOTE all precede split):** **Confirmed.** Published Algorithm 6 steps leak test distribution into scaling, PSO, and SMOTE; isolating them to training data in Pipeline B yields default XGBoost accuracy 0.9945 vs Pipeline A's 0.9967, where that the difference is within noise cannot be excluded.
 3. **Cleaning removes mostly suspicious accounts (2,178 -> 1,328 suspicious vs 7,663 -> 7,662 benign):** **Confirmed.** Dropping numeric NaNs across ERC20 features removes 829 suspicious accounts and 0 benign accounts, demonstrating that missingness in the tabular dataset is label-linked.
-4. **Class counts differ between 4.1 (7,663/2,178) and 4.2.4 (7,662/1,328):** **Confirmed.** Section 4.2.4 represents post-cleaning counts; raw CSV has 7,662/2,179, and cleaning produces 7,662/1,350 (leaving an unexplained 22-suspicious-account gap with the paper's 1,328).
+4. **Class counts differ between 4.1 (7,663/2,178) and 4.2.4 (7,662/1,328):** **Confirmed.** Section 4.2.4 represents post-cleaning counts; raw CSV has 7,662/2,179, and cleaning produces 7,662/1,350 (leaving a 22-account gap with the paper's 1,328). *Update 2026-11-30: the paper's 851 dropped rows match the 851 empty `ERC20_most_rec_token_type` cells; the 22-row gap is benign rows, see Phase 1.9.*
 5. **Confusion-matrix labels (TP+FN sum fluctuations across models):** **Confirmed.** All six paper confusion matrices exhibit invariant row totals ($TP+FP = 1,544$ and $TN+FN = 1,521$), confirming the test set was constant and authors inverted scikit-learn's confusion matrix indexing (`[[TN, FP], [FN, TP]]` interpreted as `[[TP, FP], [FN, TN]]`).
 6. **Figures 13/14 text swapped (IF before/after GA descriptions):** **Confirmed.** Figure 13 caption reads "before GA" while its narrative text describes "after GA", and Figure 14 caption reads "after GA" while its narrative text describes "before GA".
 7. **Fitness metrics unclear (PSO RMSE 0.3443 vs GA fitness 0.878->0.918 in Table 4, typos in Table 4):** **Confirmed.** Table 4 GA fitness progression (0.878 -> 0.918) matches none of the models (XGBoost 0.971/0.995, SVM 0.924/0.986, IF 0.131/0.495), and generational summary statistics contain printed typos (Gen 6 min 0.982 > avg 0.898; Gen 13 std 0.1524).
 8. **Feature count (Text says 49; Table A2 lists 45 features; raw data has 47 candidate features):** **Confirmed.** Raw dataset contains 51 total columns (47 feature candidates, 3 identifier columns, 1 label); Table A2 lists 45 features plus 3 identifiers; paper narrative text reports 49 features.
-9. **IF is unsupervised but tuned with supervised accuracy:** **Confirmed.** Tuning unsupervised Isolation Forest with supervised metrics drives hyperparameters to search bounds (contamination at ceiling 0.4979), while ROC-AUC below 0.5 (0.1356 default, 0.1957 GA) indicates inverted ranking of anomaly scores relative to suspicious labels.
+9. **IF is unsupervised but tuned with supervised accuracy:** **Confirmed.** Tuning unsupervised Isolation Forest with supervised metrics drives hyperparameters to search bounds (contamination at ceiling 0.4979), while ROC-AUC below 0.5 (0.1356 default, 0.1966 GA after the 5-fold rerun) indicates inverted ranking of anomaly scores relative to suspicious labels.
 10. **GA budget (Text says 1,000 evals; Table 4 shows 616 evals):** **Confirmed.** Table 4 generation evals sum to 616, consistent with `eaSimple` evaluating only modified offspring (~625-663 evals) rather than a fixed grid of 1,000 evaluations.
 11. **Table 10 baselines (Match paper's default XGBoost [0.975]; std of accuracy 0.109 unexplained):** **Confirmed.** Table 10 Alarab et al. XGBoost numbers reproduce Table 8 default XGBoost exactly, while reported CART and LOF accuracy/MAE pairs violate arithmetic consistency ($1 - \text{Acc} \ne \text{MAE}$).
 12. **"50 million transactions" vs 9,841 account-level rows:** **Not testable.** The provided dataset consists strictly of 9,841 aggregated account-level feature vectors; raw transaction-level blockchain logs were not released.
-13. **Unspecified hyperparameters and procedures:** **Confirmed.** Critical implementation details (PSO coefficients, swarm size, discretization threshold, GA mutation/crossover probabilities, SMOTE neighbors, categorical token encoding) were unspecified in the paper and required explicit baseline assumptions documented in `docs/ASSUMPTIONS.md`.
+13. **Unspecified hyperparameters and procedures:** **Confirmed.** Critical implementation details (PSO coefficients, swarm size, discretization threshold, GA mutation/crossover probabilities and fitness metric, SMOTE neighbors, categorical token encoding) were unspecified in the paper and required explicit baseline assumptions documented in `docs/ASSUMPTIONS.md`. Correction (2026-11-30): CV folds are not unspecified; Section 5 gives stratified 5-fold CV, now used for GA fitness.
 

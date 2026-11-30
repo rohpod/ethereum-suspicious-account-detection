@@ -9,6 +9,7 @@ Reference:
   Tables 1, 3, 4 (GA statistics and convergence over 20 generations)
   Tables 5-7 (Hyperparameter tuning for XGBoost, SVM, and Isolation Forest)
   Table 9 (Model evaluation metrics after GA tuning)
+  Section 5 (stratified 5-fold cross-validation)
   Algorithm 6 (Full Pipeline A order: clean -> z-score -> PSO -> SMOTE -> split -> GA -> models)
 """
 
@@ -22,6 +23,7 @@ import json
 import random
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,7 @@ from sklearn.metrics import f1_score
 from sklearn.model_selection import StratifiedKFold
 from xgboost import __version__ as xgboost_version
 
+from src.benchmark import paper_orientation_metrics
 from src.evaluate import check_consistency, compute_metrics, write_results
 from src.models import (
     build_isolation_forest,
@@ -667,6 +670,135 @@ def evaluate_ga_on_test(
     }
 
 
+PAPER_PARAMS_FEATURE_SETS = ("pso", "table2")
+PAPER_PARAMS_MODELS = ("xgboost", "svm", "isolation_forest")
+
+
+def cast_params_to_spec_types(
+    model_name: str,
+    params: dict[str, Any],
+    cfg: dict[str, Any],
+) -> dict[str, Any]:
+    """Cast hyperparameters to the types implied by the GA search-space specs.
+
+    Keys whose search-space spec type is "int" (for example ``n_estimators``,
+    ``max_depth``, ``max_samples``) are rounded to ``int`` so estimators that
+    require integers accept values such as the paper's ``max_samples: 1000``.
+    Other keys are converted to ``float``; keys absent from the specs are
+    passed through unchanged.
+
+    Args:
+        model_name: Model identifier ('xgboost', 'svm', 'isolation_forest').
+        params: Hyperparameters, for example the paper's Tables 5-7 values.
+        cfg: Configuration dictionary providing ``ga.search_spaces``.
+
+    Returns:
+        New dict with typed hyperparameters.
+    """
+    specs = cfg.get("ga", {}).get("search_spaces", {}).get(model_name, [])
+    types = {spec["name"]: spec["type"] for spec in specs}
+    typed: dict[str, Any] = {}
+    for key, value in params.items():
+        ptype = types.get(key)
+        if ptype == "int":
+            typed[key] = round(float(value))
+        elif ptype in {"float", "log10_float"}:
+            typed[key] = float(value)
+        else:
+            typed[key] = value
+    return typed
+
+
+def run_paper_params(
+    cfg: dict[str, Any],
+    data_builder: Callable[..., dict[str, Any]] | None = None,
+    feature_sets: tuple[str, ...] = PAPER_PARAMS_FEATURE_SETS,
+    models: tuple[str, ...] = PAPER_PARAMS_MODELS,
+) -> dict[str, Any]:
+    """Evaluate the paper's published tuned hyperparameters on Pipeline A data.
+
+    Trains XGBoost, SVM and Isolation Forest with the hyperparameters the paper
+    published (Tables 5-7, ``paper_results.ga_params``) on each feature set and
+    scores them on the test split, to be compared with the paper's Table 9. This
+    separates differences in the pipeline from differences in our GA search.
+    Data is built once per feature set. Results are written to
+    ``phase1_9_paper_params_<timestamp>.json``.
+
+    Args:
+        cfg: Configuration dictionary.
+        data_builder: Callable ``(cfg, feature_set=...) -> data dict`` returning
+            X_train, X_test, y_train, y_test, feature_names, split_report and
+            smote_report. Defaults to ``build_pipeline_a_data``; injectable for tests.
+        feature_sets: Feature sets to evaluate.
+        models: Models to evaluate.
+
+    Returns:
+        dict with ``out_file``, ``payload`` and ``timings``.
+
+    Raises:
+        ValueError: If a model has no ``paper_results.ga_params`` entry.
+    """
+    builder = data_builder if data_builder is not None else build_pipeline_a_data
+    paper_params = cfg.get("paper_results", {}).get("ga_params", {})
+    t_start = time.time()
+    timings: dict[str, float] = {}
+    results: dict[str, Any] = {}
+
+    for fset in feature_sets:
+        t_data = time.time()
+        data = builder(cfg, feature_set=fset)
+        timings[f"{fset}_data_prep"] = time.time() - t_data
+
+        model_results: dict[str, Any] = {}
+        for model_name in models:
+            if model_name not in paper_params:
+                raise ValueError(
+                    f"No paper_results.ga_params entry for model '{model_name}'."
+                )
+            typed_params = cast_params_to_spec_types(
+                model_name, paper_params[model_name], cfg
+            )
+            eval_res = evaluate_ga_on_test(
+                model_name=model_name,
+                best_params=typed_params,
+                X_train=data["X_train"],
+                y_train=data["y_train"],
+                X_test=data["X_test"],
+                y_test=data["y_test"],
+                cfg=cfg,
+                feature_set=fset,
+            )
+            timings[f"{fset}_{model_name}_fit_predict"] = eval_res["fit_predict_time_seconds"]
+            model_results[model_name] = {
+                "params_used": typed_params,
+                "metrics": eval_res["metrics"],
+                "paper_orientation": paper_orientation_metrics(eval_res["metrics"]),
+                "default_comparison": eval_res["default_comparison"],
+                "paper_comparison": eval_res["paper_comparison"],
+                "consistency_checks": eval_res["consistency_checks"],
+            }
+
+        results[fset] = {
+            "feature_count": len(data["feature_names"]),
+            "features": list(data["feature_names"]),
+            "smote_report": data.get("smote_report"),
+            "split_report": data.get("split_report"),
+            "models": model_results,
+            "consistency_checks": check_consistency(
+                {m: r["metrics"] for m, r in model_results.items()}
+            ),
+        }
+
+    timings["total"] = time.time() - t_start
+    payload = {
+        "paper_params": {m: paper_params.get(m) for m in models},
+        "paper_reference_table9": cfg.get("paper_results", {}).get("ga", {}),
+        "results": results,
+    }
+    out_file = write_results("phase1_9", "paper_params", payload, cfg, timings)
+    return {"out_file": out_file, "payload": payload, "timings": timings}
+
+
 def write_logbook_csv(logbook: list[dict[str, Any]], out_path: Path | str) -> None:
     """Write GA logbook records to CSV matching paper Table 4 columns.
 
@@ -692,9 +824,9 @@ def main() -> None:
     parser.add_argument(
         "--model",
         type=str,
-        required=True,
+        default=None,
         choices=["xgboost", "svm", "isolation_forest"],
-        help="Model to optimize with GA.",
+        help="Model to optimize with GA (required unless --paper-params is given).",
     )
     parser.add_argument(
         "--feature-set",
@@ -713,13 +845,40 @@ def main() -> None:
         action="store_true",
         help="Run lightweight probe (population 4, 1 gen) to estimate runtime.",
     )
+    parser.add_argument(
+        "--paper-params",
+        action="store_true",
+        help=(
+            "Evaluate the paper's published tuned hyperparameters (Tables 5-7) "
+            "on both feature sets instead of running GA."
+        ),
+    )
     args = parser.parse_args()
+    if not args.paper_params and args.model is None:
+        parser.error("--model is required unless --paper-params is given.")
 
     cfg_path = Path("config/config.yaml")
     if not cfg_path.exists():
         sys.exit("Error: config/config.yaml not found.")
     with open(cfg_path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+
+    if args.paper_params:
+        print("Evaluating the paper's published hyperparameters (Tables 5-7)...")
+        pp = run_paper_params(cfg)
+        for fset, fres in pp["payload"]["results"].items():
+            print(f"\n--- Feature set: {fset} ({fres['feature_count']} features) ---")
+            for m_name, m_res in fres["models"].items():
+                met = m_res["metrics"]
+                auc = f"{met['roc_auc']:.3f}" if met["roc_auc"] is not None else "N/A"
+                print(
+                    f"  {m_name:17}: Acc={met['accuracy']:.4f} | F1={met['f1']:.4f} | "
+                    f"Prec={met['precision']:.4f} | Rec={met['recall']:.4f} | AUC={auc}"
+                )
+            for chk in fres["consistency_checks"]:
+                print(f"  [{'PASSED' if chk['passed'] else 'FAILED'}] {chk['name']}")
+        print(f"\nSaved results JSON: {pp['out_file']}")
+        return
 
     # 1. Prepare Pipeline A data
     print(f"Preparing Pipeline A data (feature_set={args.feature_set})...")
@@ -808,7 +967,9 @@ def main() -> None:
         "consistency_checks": eval_res["consistency_checks"],
     }
 
-    out_json_path = write_results("phase1_6", f"ga_{args.model}", out_payload, cfg, timings)
+    out_json_path = write_results(
+        "phase1_6", f"ga_{args.model}_{args.feature_set}", out_payload, cfg, timings
+    )
     print(f"Saved full results JSON: {out_json_path}")
 
     logbook_csv_path = out_json_path.with_name(out_json_path.stem + "_logbook.csv")
