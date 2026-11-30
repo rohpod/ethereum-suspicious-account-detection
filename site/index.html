@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suspicious Ethereum Accounts: Replication Demo</title>
+<meta name="description" content="Research demo: an honest, leakage-safe replication of El-Attar et al. (Cryptography 2025) on detecting suspicious Ethereum accounts. Not a fraud-detection service.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 6 16l10 6 10-6z' fill='%232a78d6'/%3E%3Cpath d='m6 18 10 12 10-12-10 6z' fill='%23e34948'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="#top">Suspicious-account detection, replicated</a>
+    <nav aria-label="Sections">
+      <ul>
+        <li><a href="#what">What is this?</a></li>
+        <li><a href="#results">Results</a></li>
+        <li><a href="#demo">Try an account</a></li>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#limits">Limitations</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap" id="top">
+    <p class="eyebrow">Research demo · not a fraud-detection service</p>
+    <h1>Can machine learning spot suspicious Ethereum accounts? An honest replication.</h1>
+    <p class="lede">
+      We rebuilt the framework from El-Attar et al., <cite>“An Optimized Framework for Detecting Suspicious Accounts
+      in the Ethereum Blockchain Network”</cite> (Cryptography, 2025), found that its evaluation leaks test data,
+      fixed it, and measured what is left. This page shows the results and lets you inspect the model's
+      decision for each of the <span data-k="test_set.n">1,803</span> accounts in our held-out test set.
+    </p>
+    <div class="tiles" role="list">
+      <div class="tile" role="listitem">
+        <div class="tile-label">Paper's reported XGBoost accuracy</div>
+        <div class="tile-value" data-k="paper_xgb_acc">–</div>
+        <div class="tile-note">on a test set where <span data-k="pipeline_a_test.synthetic_pct">–</span> of rows are synthetic</div>
+      </div>
+      <div class="tile" role="listitem">
+        <div class="tile-label">Our honest headline: XGBoost F1</div>
+        <div class="tile-value" data-k="headline.f1">–</div>
+        <div class="tile-note">real accounts only, label-leaking token columns removed (95% CI <span data-k="headline.f1_ci">–</span>)</div>
+      </div>
+      <div class="tile" role="listitem">
+        <div class="tile-label">Do PSO and GA help?</div>
+        <div class="tile-value">No</div>
+        <div class="tile-note">plain XGBoost on all features scores F1 <span data-k="ablation.defaults_all">–</span></div>
+      </div>
+      <div class="tile" role="listitem">
+        <div class="tile-label">GA tuning speed-up</div>
+        <div class="tile-value"><span data-k="speed.speedup">–</span>×</div>
+        <div class="tile-note"><span data-k="speed.before_min">–</span> → <span data-k="speed.after_min">–</span> min, identical results</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap section" id="what" aria-labelledby="what-h">
+    <h2 id="what-h">What is this?</h2>
+    <div class="prose">
+      <p>
+        The paper trains classifiers to tell <strong>suspicious</strong> Ethereum accounts (flagged for fraud, phishing or
+        similar) from <strong>benign</strong> ones, using summary statistics of each account's transactions:
+        how much Ether it sends and receives, how many distinct counterparts it has, how long it has been active, and so on.
+        It selects features with particle swarm optimisation (PSO), balances the classes with SMOTE, and tunes XGBoost,
+        SVM and Isolation Forest with a genetic algorithm (GA). It reports up to 99.2% accuracy.
+      </p>
+      <p>
+        This project is an independent, open-source replication. We found three things that change how those numbers should be read:
+      </p>
+      <ol>
+        <li><strong>The paper's test set leaks.</strong> SMOTE (which invents synthetic accounts) runs before the train/test split,
+          so <span data-k="pipeline_a_test.synthetic_pct">–</span> of the test accounts are synthetic, interpolated from training accounts.</li>
+        <li><strong>One column gives the answer away.</strong> In the data, a blank “most-sent token” value occurs in
+          <span data-k="token.rule.blank_suspicious_all">–</span> suspicious accounts and <span data-k="token.rule.blank_benign_all">–</span> benign ones.
+          That single rule alone scores F1 <span data-k="token.rule.rule_f1">–</span> on our test set.</li>
+        <li><strong>The optimisation stages add nothing measurable.</strong> PSO and GA do no better than plain XGBoost.</li>
+      </ol>
+      <p>
+        Our leakage-safe <strong>Pipeline B</strong> splits the data first, keeps the test set as real accounts in their natural ratio
+        (<span data-k="test_set.benign">–</span> benign, <span data-k="test_set.suspicious">–</span> suspicious), and drops the token columns.
+        On that honest test, XGBoost still does well: F1 <span data-k="headline.f1">–</span>.
+      </p>
+    </div>
+  </section>
+
+  <section class="wrap section" id="results" aria-labelledby="results-h">
+    <h2 id="results-h">Results</h2>
+    <p class="section-intro">Every number on this page is read from the project's committed result files by
+      <code>src/site_data.py</code>; none is typed in by hand. Intervals are 95% bootstrap intervals on the test set.</p>
+
+    <article class="card">
+      <h3>Paper vs our replication vs leakage-safe pipeline</h3>
+      <p class="caption">Test accuracy of the GA-tuned models. <strong>Not a like-for-like comparison:</strong>
+        the paper and Pipeline A test on a balanced set that is <span data-k="pipeline_a_test.synthetic_pct">–</span> synthetic;
+        Pipeline B tests on real accounts only, where always answering “benign” already scores
+        <span data-k="test_set.majority_accuracy">–</span>.</p>
+      <div class="legend" aria-hidden="true">
+        <span><i class="sw s-paper"></i>Paper (reported)</span>
+        <span><i class="sw s-a"></i>Pipeline A (our replication)</span>
+        <span><i class="sw s-b"></i>Pipeline B (leakage-safe)</span>
+      </div>
+      <div id="chart-comparison" class="bars"></div>
+      <details class="table-view">
+        <summary>Show as table</summary>
+        <div class="table-scroll"><table id="table-comparison"></table></div>
+      </details>
+    </article>
+
+    <article class="card">
+      <h3>The token column is a label proxy</h3>
+      <p class="caption">F1 for the suspicious class on Pipeline B's test set, with and without the two token columns
+        (Phase 2.3, default threshold, GA-tuned). The honest headline uses the version without them.</p>
+      <div class="legend" aria-hidden="true">
+        <span><i class="sw s-tok"></i>With token columns</span>
+        <span><i class="sw s-b"></i>Without (headline)</span>
+      </div>
+      <div id="chart-token" class="bars"></div>
+    </article>
+
+    <article class="card">
+      <h3>Key findings</h3>
+      <ul class="findings" id="findings"></ul>
+    </article>
+
+    <div class="grid-2">
+      <article class="card">
+        <h3>Do PSO and GA help? (ablation)</h3>
+        <p class="caption">XGBoost test F1 with a 95% interval, same search budget (<span data-k="ablation.budget">–</span>
+          evaluations) for GA and random search. Overlapping intervals: no arm is measurably better.</p>
+        <div id="chart-ablation" class="dots"></div>
+      </article>
+      <article class="card">
+        <h3>Accuracy tweaks (Phase 2.3)</h3>
+        <p class="caption">Each model's variant was chosen by cross-validation on training data only, then tested once.
+          “Change” is the 95% interval for the F1 difference from the baseline.</p>
+        <div class="table-scroll"><table id="table-variants"></table></div>
+      </article>
+    </div>
+
+    <article class="card">
+      <h3>Speed: parallel GA (Phase 2.2)</h3>
+      <p class="caption">Wall-clock minutes for each GA run, serial vs parallel on <span data-k="speed.n_workers">–</span>
+        cores. Every run reproduced its serial result exactly (same hyperparameters, same test predictions).</p>
+      <div class="legend" aria-hidden="true">
+        <span><i class="sw s-before"></i>Before (serial)</span>
+        <span><i class="sw s-b"></i>After (parallel)</span>
+      </div>
+      <div id="chart-speed" class="bars"></div>
+    </article>
+  </section>
+
+  <section class="wrap section" id="demo" aria-labelledby="demo-h">
+    <h2 id="demo-h">Try an account</h2>
+    <p class="section-intro">
+      Pick any of the <span data-k="test_set.n">–</span> test accounts. The model never saw them during training.
+      Accounts are shown by anonymous number only: we deliberately do not publish their Ethereum addresses.
+      The model is XGBoost (<span data-k="final_model.desc">–</span>), test F1 <span data-k="final_model.metrics.f1">–</span>:
+      <span data-k="final_model.confusion.fp">–</span> false alarms and <span data-k="final_model.confusion.fn">–</span> missed accounts out of
+      <span data-k="test_set.n">–</span>.
+    </p>
+
+    <div class="demo">
+      <div class="picker card">
+        <div class="field">
+          <label for="filter">Show</label>
+          <select id="filter">
+            <option value="all">All accounts</option>
+            <option value="correct">Model correct</option>
+            <option value="false_alarm">False alarms (benign, flagged)</option>
+            <option value="missed">Missed (suspicious, not flagged)</option>
+            <option value="truth_suspicious">Truly suspicious</option>
+            <option value="truth_benign">Truly benign</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="search">Account number</label>
+          <input id="search" type="search" inputmode="numeric" placeholder="e.g. 42" autocomplete="off">
+        </div>
+        <p class="count" id="count" aria-live="polite"></p>
+        <ul class="account-list" id="account-list" aria-label="Accounts"></ul>
+        <div class="picker-actions">
+          <button type="button" id="prev">‹ Prev</button>
+          <button type="button" id="random">Random</button>
+          <button type="button" id="next">Next ›</button>
+        </div>
+      </div>
+
+      <div class="detail card" id="detail" aria-live="polite">
+        <p class="muted">Loading accounts…</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap section" id="how" aria-labelledby="how-h">
+    <h2 id="how-h">How it works</h2>
+    <ol class="steps">
+      <li><h3>Data</h3><p>The public Kaggle dataset the paper used: Ethereum accounts labelled benign or suspicious, with 47 summary features
+        per account. Rows with missing numeric values are dropped, leaving <span data-k="duplicates.rows">–</span> accounts.</p></li>
+      <li><h3>Split first</h3><p>80% of accounts go to training and 20% to testing, stratified by label, <em>before</em> anything
+        else. The test set stays untouched: <span data-k="test_set.benign">–</span> benign and <span data-k="test_set.suspicious">–</span> suspicious real accounts.</p></li>
+      <li><h3>Scale and select</h3><p>Features are standardised using training statistics only. PSO searches for a feature subset
+        on the training set (<span data-k="final_model.n_features">–</span> features chosen, token columns excluded).</p></li>
+      <li><h3>Balance</h3><p>Suspicious accounts are rarer. The paper uses SMOTE; the final demo model instead weights the rare class
+        more heavily, the option cross-validation preferred.</p></li>
+      <li><h3>Tune</h3><p>A genetic algorithm searches XGBoost hyperparameters, scoring each candidate by 5-fold cross-validated F1 on the training set.</p></li>
+      <li><h3>Test once</h3><p>The tuned model scores each test account with a probability. At 0.5 or above it is flagged suspicious.</p></li>
+      <li><h3>Explain</h3><p>For each account, XGBoost's built-in contribution scores split the prediction into a starting value plus
+        one push per feature (in log-odds). The demo shows the five largest pushes.</p></li>
+    </ol>
+  </section>
+
+  <section class="wrap section" id="limits" aria-labelledby="limits-h">
+    <h2 id="limits-h">Limitations</h2>
+    <ul class="prose limits">
+      <li><strong>This is a research demo, not a fraud-detection service.</strong> Do not use it to judge real accounts or people.
+        A “suspicious” label means the dataset's sources flagged the account; it is not proof of wrongdoing.</li>
+      <li><strong>One dataset, one split.</strong> All results come from a single public dataset and a single 80/20 split. The
+        intervals capture test-set noise, not how the model would do on newer accounts or other chains.</li>
+      <li><strong>Label quality is unknown.</strong> We cannot verify how the dataset's labels were assigned, and <span data-k="duplicates.redundant">–</span> rows (<span data-k="duplicates.redundant_pct">–</span>) are exact duplicates of another row.</li>
+      <li><strong>Accuracy is misleading here.</strong> With <span data-k="test_set.benign_pct">–</span> benign accounts, a model that never flags anything scores <span data-k="test_set.majority_accuracy">–</span> accuracy.
+        We report F1 for the suspicious class instead.</li>
+      <li><strong>Contributions explain the model, not the world.</strong> A feature pushing towards “suspicious” shows what the model
+        learned from this dataset, not what causes fraud.</li>
+      <li><strong>Not an exact replication.</strong> The paper leaves several settings unspecified (PSO and GA parameters, SMOTE settings,
+        seeds), so our Pipeline A differs in details; see the repository's assumptions log.</li>
+      <li><strong>Privacy.</strong> We show anonymous account numbers and only the five feature values behind each explanation.
+        The underlying dataset is public, so a determined person could still match rows to it.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p><strong>Paper:</strong> N. E. El-Attar, M. H. Salama, M. Abdelfattah, S. Taha. “An Optimized Framework for Detecting Suspicious
+      Accounts in the Ethereum Blockchain Network.” <em>Cryptography</em> 2025, 9(4), 63.
+      <a href="https://doi.org/10.3390/cryptography9040063">doi:10.3390/cryptography9040063</a></p>
+    <p><strong>Code, data pipeline and full findings:</strong>
+      <a href="https://github.com/rohpod/ethereum-suspicious-account-detection">github.com/rohpod/ethereum-suspicious-account-detection</a> (MIT licence).</p>
+    <p class="muted">Data sources for this page: <span id="sources">–</span></p>
+  </div>
+</footer>
+
+<div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+<script src="app.js" defer></script>
+</body>
+</html>
