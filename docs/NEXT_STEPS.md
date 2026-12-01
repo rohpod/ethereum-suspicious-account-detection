@@ -1,6 +1,6 @@
 # Next steps: run the fixed pipelines, then publish
 
-> **Complete (2026-12-01).** All steps done: runs clean, results and docs merged in PR #13, tag `v1-baseline` pushed. Kept for the record. Next: `docs/PHASE2_1_PLAN.md`.
+> **Historical (Phase 1 hand-off). Complete (2026-12-01).** All steps done: runs clean, results and docs merged in PR #13, tag `v1-baseline` pushed. Kept for the record. Next: `docs/PHASE2_1_PLAN.md`.
 
 Hand-off for picking this work back up. Written 2026-11-12.
 

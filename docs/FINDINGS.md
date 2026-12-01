@@ -479,6 +479,63 @@
   2. **GA's best CV score (0.9336) is no better than the untuned defaults' (0.9339) on the same features.** GA starts from random settings and never evaluates the defaults, so 663 evaluations bought nothing here.
   3. **The headline model is unchanged.** It stays as pre-registered in Phase 2.3 (PSO features, CV-chosen variant), but the write-up reports that a simpler pipeline does as well.
 
+## 2026-12-01: Phase 3.3 SHAP explanations (PR #17, #19)
+
+- **What:** `python -m src.explain`. SHAP (TreeExplainer) for the final model (XGBoost V1, Pipeline B without token columns), an untuned all-features XGBoost, and the with-token model. Results: `results/phase3_3_shap_20261130_232002.{json,md}`, figures `results/figures/phase3_3_shap_*.png`, write-up `docs/SHAP.md`.
+- **Why:** PLAN 3.3. The paper offers no explainability and claims PSO selects the most significant features (Section 4.2.3).
+- **Number:**
+  - Top features of the final model: distinct ERC20 senders (17%), active span (12%), distinct Ether senders (11%) and smallest ERC20 value received (10%).
+  - 5 of the top 10 are in the paper's Table 2. Within the final model, 9 of the 26 PSO features carry 80% of the importance and 7 are never used.
+  - All-features model: its most important feature (`total_erc20_tnxs`, 18%) was dropped by PSO, and PSO's 26 features carry only 64% of its importance.
+  - With-token model: `erc20_most_sent_token_type` holds 44% of all importance, 4.3 times the next feature.
+  - Additivity error is below 1e-5, and the values match XGBoost's built-in contributions exactly. All three refits reproduce their recorded F1.
+- **Surprise:**
+  1. **PSO's selection is not "the most significant features".** It drops the all-features model's top feature.
+  2. **Two more near-labels remain without the token columns.** All 873 test accounts with no ERC20 transfers are benign. 93 accounts whose smallest ERC20 receipt is exactly 1.337 are all suspicious (34% of the suspicious test accounts). Together with the 829 dropped all-suspicious rows (Phase 1.2), this suggests benign and suspicious accounts were collected differently, which makes the dataset easier than real-world detection.
+  3. **Privacy fix (PR #19).** The first SHAP results file (#17) listed the real Ethereum address of every test account. It was replaced with a version that has row indices only, and no tracked file now contains a real address. The removed file remains in git history (commit 5c8344e); purging it would need a history rewrite, which is left to the repo owner.
+
+## 2026-12-01: Demo website on GitHub Pages (PR #18)
+
+- **What:** a static site in `site/`, deployed by `.github/workflows/pages.yml` to https://rohpod.github.io/ethereum-suspicious-account-detection/ (checked: HTTP 200). `python -m src.site_data` writes `site/data/` from the committed results and the final model. Write-up: `docs/WEBSITE.md`.
+- **Why:** the user asked for a simple frontend demo on a deployed website.
+- **Number:** the site covers all 1,803 test accounts (1,770 correct, 18 false alarms, 15 missed: the final model). For each account it shows the top-5 XGBoost contributions. It has no libraries and works at 320-1280 px in light and dark mode.
+- **Surprise:** none in the results. Privacy: accounts appear only as "Test account #0001" and so on, and generation refuses to write any address-like string. The five raw feature values per account could in principle be matched back to the public dataset; this is stated on the site.
+
+## 2026-12-01: Method on a second cryptocurrency: Elliptic Bitcoin dataset (PR #20)
+
+- **What:** `python -m src.elliptic` applies Pipeline B to the Elliptic Bitcoin dataset: split first, scaler, PSO, SMOTE, then GA-tuned XGBoost. The data is 46,564 labelled transactions (4,545 illicit, 42,019 licit) with 165 anonymised features.
+  - **Splits:** the main split is by time (train on steps 1-34, test on steps 35-49), following Weber et al. 2019; a random 80/20 split is the comparison.
+  - **Arms:** XGBoost defaults on all features; XGBoost defaults on PSO features; PSO + GA XGBoost (the method); Random Forest defaults.
+  - **Files:** results in `results/ext_elliptic_all_20261201_002958.{json,md}`; write-up in `docs/ELLIPTIC.md`.
+- **Why:** the user asked whether the method works on another cryptocurrency. The paper claims scalability and robustness but tests a single Ethereum dataset. The trained model cannot transfer, because the features differ, so this tests the method.
+- **Number:** illicit-class F1 with 95% bootstrap intervals.
+
+  | Arm | By time (main) | Random 80/20 |
+  |---|---:|---:|
+  | XGBoost defaults, 165 features | 0.817 [0.799, 0.835] | 0.953 [0.943, 0.963] |
+  | XGBoost defaults, 84 PSO features | 0.808 [0.789, 0.827] | 0.953 [0.943, 0.963] |
+  | PSO + GA XGBoost (the method) | 0.800 [0.781, 0.819] | 0.957 [0.947, 0.966] |
+  | Random Forest defaults | 0.820 [0.801, 0.838] | 0.928 [0.915, 0.940] |
+
+  - **The method on the time split:** precision 0.887, recall 0.729, PR-AUC 0.812.
+  - **Reference point:** Weber et al.'s best non-graph model (Random Forest) scored F1 0.788 (their Table 1, checked).
+  - **Run time:** about 86 min per split, mostly PSO, sharing the CPU with other jobs.
+- **Surprise:**
+  1. **The method works in absolute terms but adds nothing.** PSO and GA give no measurable gain over untuned XGBoost or Random Forest, as on Ethereum (Phase 2.4). PSO's only benefit is halving the feature count.
+  2. **Every model collapses after the dark-market shutdown at step 43.** Pooled F1 is about 0.90 on steps 35-42 and about 0.03 on steps 43-49, with recall near 2%. A random split, as the paper uses, hides this: F1 0.96.
+  3. **GA's CV estimate overstates the time-split result.** Its CV F1 was 0.967, against a test F1 of 0.800, because random folds mix past and future. On the random split the two agree (0.953 vs 0.957).
+
+## 2026-12-01: Phase 5 Clean-clone rerun and final write-up
+
+- **What:** a fresh `git clone` of `main` at `v2-optimised` (0bf90f3) into `~/eth-clean-clone`. Setup used `uv venv --python 3.14` and `uv pip install -r requirements.txt`. All 14 committed cache files were deleted, then every README step was rerun in order, from tests through the final model (2 h 13 min, sharing the CPU). The clone was then updated to `main` after PR #20, and `python -m src.explain` and `python -m src.site_data` were rerun on its own freshly computed caches. Each key result was compared with the committed one (tolerance 1e-9): best hyperparameters, test F1 and confusion matrices for all GA runs; every default-model metric; every Phase 2.3 variant and Phase 2.4 arm; the SHAP report; and the website data. Logs are in `~/eth-run-logs/clean_clone/`.
+- **Why:** PLAN 5.2. Someone else must be able to reproduce every number from the README alone.
+- **Number:**
+  - 161 tests passed, 2 skipped.
+  - All 13 result families compared are **identical**: Pipeline A defaults; GA for A (PSO and Table 2), L1 and B; accuracy variants; ablation.
+  - The SHAP report and the website's `accounts.json` and `features.json` are byte-identical. `summary.json` differs only in the recorded source file names, which carry new timestamps.
+  - Not rerun: the Elliptic extension, about 3 hours of PSO, whose own rebuild from caches gave identical metrics; and the optional profiling and speed checks.
+- **Surprise:** **the README's setup step failed as written.** `python3.14` is not on PATH on a current macOS with Homebrew, which now ships 3.15. The README now uses `uv venv --python 3.14`, with plain venv as the alternative.
+
 ## Paper inconsistencies status
 
 Audit of all 13 paper inconsistencies from PLAN.md Section 3 assessed against findings through Phase 2.0:

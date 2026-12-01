@@ -25,3 +25,4 @@ six==1.17.0
 sklearn-compat==0.1.6
 threadpoolctl==3.7.0
 xgboost==3.4.1
+python-docx==1.2.0
