@@ -501,6 +501,30 @@
 - **Number:** the site covers all 1,803 test accounts (1,770 correct, 18 false alarms, 15 missed: the final model). For each account it shows the top-5 XGBoost contributions. It has no libraries and works at 320-1280 px in light and dark mode.
 - **Surprise:** none in the results. Privacy: accounts appear only as "Test account #0001" and so on, and generation refuses to write any address-like string. The five raw feature values per account could in principle be matched back to the public dataset; this is stated on the site.
 
+## 2026-12-01: Method on a second cryptocurrency: Elliptic Bitcoin dataset (PR #20)
+
+- **What:** `python -m src.elliptic` applies Pipeline B to the Elliptic Bitcoin dataset: split first, scaler, PSO, SMOTE, then GA-tuned XGBoost. The data is 46,564 labelled transactions (4,545 illicit, 42,019 licit) with 165 anonymised features.
+  - **Splits:** the main split is by time (train on steps 1-34, test on steps 35-49), following Weber et al. 2019; a random 80/20 split is the comparison.
+  - **Arms:** XGBoost defaults on all features; XGBoost defaults on PSO features; PSO + GA XGBoost (the method); Random Forest defaults.
+  - **Files:** results in `results/ext_elliptic_all_20261201_002958.{json,md}`; write-up in `docs/ELLIPTIC.md`.
+- **Why:** the user asked whether the method works on another cryptocurrency. The paper claims scalability and robustness but tests a single Ethereum dataset. The trained model cannot transfer, because the features differ, so this tests the method.
+- **Number:** illicit-class F1 with 95% bootstrap intervals.
+
+  | Arm | By time (main) | Random 80/20 |
+  |---|---:|---:|
+  | XGBoost defaults, 165 features | 0.817 [0.799, 0.835] | 0.953 [0.943, 0.963] |
+  | XGBoost defaults, 84 PSO features | 0.808 [0.789, 0.827] | 0.953 [0.943, 0.963] |
+  | PSO + GA XGBoost (the method) | 0.800 [0.781, 0.819] | 0.957 [0.947, 0.966] |
+  | Random Forest defaults | 0.820 [0.801, 0.838] | 0.928 [0.915, 0.940] |
+
+  - **The method on the time split:** precision 0.887, recall 0.729, PR-AUC 0.812.
+  - **Reference point:** Weber et al.'s best non-graph model (Random Forest) scored F1 0.788 (their Table 1, checked).
+  - **Run time:** about 86 min per split, mostly PSO, sharing the CPU with other jobs.
+- **Surprise:**
+  1. **The method works in absolute terms but adds nothing.** PSO and GA give no measurable gain over untuned XGBoost or Random Forest, as on Ethereum (Phase 2.4). PSO's only benefit is halving the feature count.
+  2. **Every model collapses after the dark-market shutdown at step 43.** Pooled F1 is about 0.90 on steps 35-42 and about 0.03 on steps 43-49, with recall near 2%. A random split, as the paper uses, hides this: F1 0.96.
+  3. **GA's CV estimate overstates the time-split result.** Its CV F1 was 0.967, against a test F1 of 0.800, because random folds mix past and future. On the random split the two agree (0.953 vs 0.957).
+
 ## Paper inconsistencies status
 
 Audit of all 13 paper inconsistencies from PLAN.md Section 3 assessed against findings through Phase 2.0:

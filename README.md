@@ -14,7 +14,7 @@ An open-source replication and honest evaluation of El-Attar et al., *"An Optimi
 4. **The paper's two optimisation stages add nothing measurable.** At an equal budget, random search matches GA, all features match PSO's selection, and a plain XGBoost with default settings does as well (F1 0.96).
 5. **We made GA 2.9x faster** (102 to 36 min for six runs) with bit-identical results. A tuned decision threshold improves SVM (F1 0.84 to 0.88); nothing measurably improves XGBoost.
 6. **The dataset itself looks easier than real-world detection.** All 829 accounts with missing token data are suspicious, all 873 test accounts with no token transfers are benign, and 93 suspicious test accounts share the exact value 1.337 (see `docs/SHAP.md`).
-7. <!-- ELLIPTIC -->**On Bitcoin (Elliptic dataset):** see [`docs/ELLIPTIC.md`](docs/ELLIPTIC.md).
+7. **On a second cryptocurrency (Bitcoin, Elliptic dataset), the method works but does not hold up over time.** On a train-earlier, test-later split it reaches illicit F1 0.80, close to the best non-graph model of Weber et al. (2019, 0.788). PSO and GA again add nothing over an untuned XGBoost (0.82). Every model collapses after a dark-market shutdown at time step 43 (F1 pooled over steps 35-42 about 0.9, over steps 43-49 about 0.03), and a random split, like the paper's, hides that (F1 0.96). See [`docs/ELLIPTIC.md`](docs/ELLIPTIC.md).
 
 ## Results
 

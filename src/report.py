@@ -231,7 +231,7 @@ def build(author: str = "[Student name]", guide: str = "[Guide name]") -> Path:
     abl = load("phase2_4_ablation")
     pp = load("phase1_9_paper_params")
     shap = load("phase3_3_shap")
-    ell = load("ext_elliptic")
+    ell = load("ext_elliptic_all")
     assert all(x is not None for x in (bench, ladder, token, speed, prof, acc, abl, pp)), "missing results"
 
     FIG.mkdir(parents=True, exist_ok=True)
@@ -571,12 +571,65 @@ def shap_section(doc: Any, shap: dict[str, Any] | None) -> None:
         "collected differently, which makes this dataset easier than real-world detection."))
 
 
+def fig_elliptic_steps(ell: dict[str, Any], out: Path) -> None:
+    arms = ell["splits"]["temporal"]["arms"]
+    fig, ax = plt.subplots(figsize=(7, 3.2))
+    for key, color, lab in (("xgb_pso_ga", "#e07b39", "PSO + GA XGBoost (the method)"),
+                            ("xgb_all", "#3b6fb6", "XGBoost defaults, all features")):
+        steps = arms[key]["f1_by_time_step"]
+        ax.plot([r["time_step"] for r in steps], [r["f1"] for r in steps], "o-", ms=3, color=color, label=lab)
+    ax.axvline(42.5, color="#555", ls="--", lw=1)
+    ax.text(42.7, 0.5, "dark-market\nshutdown (step 43)", fontsize=8)
+    ax.set_xlabel("Test time step")
+    ax.set_ylabel("Illicit-class F1")
+    ax.set_ylim(0, 1.05)
+    ax.legend(fontsize=8, loc="lower left")
+    _style(ax)
+    fig.tight_layout()
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
 def elliptic_section(doc: Any, ell: dict[str, Any] | None) -> None:
     doc.add_heading("5.7 Does the method work on Bitcoin? (Elliptic dataset)", 2)
     if ell is None:
         para(doc, "[Elliptic results pending.]")
         return
-    para(doc, "[Elliptic section: to be completed from results/ext_elliptic_*.json.]")
+    dr, sp = ell["data_report"], ell["splits"]
+    tr = sp["temporal"]["split_report"]
+    para(doc, (
+        "To test whether the method generalises, we applied Pipeline B (split first, scaler, PSO, SMOTE, "
+        f"GA-tuned XGBoost) to the Elliptic Bitcoin dataset [9]: {dr['rows_labelled']:,} labelled "
+        f"transactions ({dr['illicit']:,} illicit, {dr['licit']:,} licit) with {dr['n_features']} anonymised "
+        "features. The trained Ethereum model cannot be reused, because the features differ. The main split "
+        f"is by time, following Weber et al. [9]: train on time steps 1-34 ({tr['train_rows']:,} rows), test "
+        f"on 35-49 ({tr['test_rows']:,} rows). A random 80/20 split is shown for comparison. SVM was left out "
+        "because it is too slow at this size."))
+    rows = []
+    for key in ("xgb_all", "xgb_pso", "xgb_pso_ga", "rf_all"):
+        r = [sp["temporal"]["arms"][key]["label"].split(") ", 1)[-1], sp["temporal"]["arms"][key]["n_features"]]
+        for split in ("temporal", "random"):
+            a = sp[split]["arms"][key]
+            ci = a["f1_bootstrap_95"]
+            r.append(f"{a['metrics']['f1']:.3f} [{ci['ci_low']:.3f}, {ci['ci_high']:.3f}]")
+        rows.append(r)
+    add_table(doc, ["Arm", "Features", "F1 by time (main)", "F1 random split"], rows,
+              "Table 6. Elliptic test results, illicit-class F1 with 95% bootstrap intervals.")
+    fig_elliptic_steps(ell, FIG / "report_fig6_elliptic.png")
+    add_figure(doc, FIG / "report_fig6_elliptic.png",
+               "Figure 6. Illicit-class F1 per test time step: every model fails after step 43.")
+    g = sp["temporal"]["ga"]
+    m = sp["temporal"]["arms"]["xgb_pso_ga"]["metrics"]
+    para(doc, (
+        f"The method works in absolute terms: F1 {m['f1']:.2f} on the time-based split (precision "
+        f"{m['precision']:.2f}, recall {m['recall']:.2f}), close to the best non-graph model reported by Weber "
+        "et al. (Random Forest, F1 0.788), and 0.96 on a random split. Three caveats repeat the Ethereum "
+        "findings. First, PSO and GA give no measurable gain: untuned XGBoost and Random Forest are as good, "
+        f"and PSO's only benefit is halving the feature count ({sp['temporal']['pso']['n_selected']} of "
+        f"{dr['n_features']}). Second, GA's cross-validation estimate ({g['best_cv_f1_illicit']:.3f}) badly "
+        f"overstates the time-based test F1 ({m['f1']:.3f}), because random folds mix past and future. "
+        "Third, no model survives the dark-market shutdown at step 43: F1 pooled over steps 35-42 is about 0.9, but over steps 43-49 about 0.03. "
+        "A random-split evaluation, like the paper's, would hide this."))
 
 
 def main() -> None:
