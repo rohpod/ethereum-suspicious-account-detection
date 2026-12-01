@@ -525,6 +525,17 @@
   2. **Every model collapses after the dark-market shutdown at step 43.** Pooled F1 is about 0.90 on steps 35-42 and about 0.03 on steps 43-49, with recall near 2%. A random split, as the paper uses, hides this: F1 0.96.
   3. **GA's CV estimate overstates the time-split result.** Its CV F1 was 0.967, against a test F1 of 0.800, because random folds mix past and future. On the random split the two agree (0.953 vs 0.957).
 
+## 2026-12-01: Phase 5 Clean-clone rerun and final write-up
+
+- **What:** a fresh `git clone` of `main` at `v2-optimised` (0bf90f3) into `~/eth-clean-clone`. Setup used `uv venv --python 3.14` and `uv pip install -r requirements.txt`. All 14 committed cache files were deleted, then every README step was rerun in order, from tests through the final model (2 h 13 min, sharing the CPU). The clone was then updated to `main` after PR #20, and `python -m src.explain` and `python -m src.site_data` were rerun on its own freshly computed caches. Each key result was compared with the committed one (tolerance 1e-9): best hyperparameters, test F1 and confusion matrices for all GA runs; every default-model metric; every Phase 2.3 variant and Phase 2.4 arm; the SHAP report; and the website data. Logs are in `~/eth-run-logs/clean_clone/`.
+- **Why:** PLAN 5.2. Someone else must be able to reproduce every number from the README alone.
+- **Number:**
+  - 161 tests passed, 2 skipped.
+  - All 13 result families compared are **identical**: Pipeline A defaults; GA for A (PSO and Table 2), L1 and B; accuracy variants; ablation.
+  - The SHAP report and the website's `accounts.json` and `features.json` are byte-identical. `summary.json` differs only in the recorded source file names, which carry new timestamps.
+  - Not rerun: the Elliptic extension, about 3 hours of PSO, whose own rebuild from caches gave identical metrics; and the optional profiling and speed checks.
+- **Surprise:** **the README's setup step failed as written.** `python3.14` is not on PATH on a current macOS with Homebrew, which now ships 3.15. The README now uses `uv venv --python 3.14`, with plain venv as the alternative.
+
 ## Paper inconsistencies status
 
 Audit of all 13 paper inconsistencies from PLAN.md Section 3 assessed against findings through Phase 2.0:

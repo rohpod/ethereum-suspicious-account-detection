@@ -194,6 +194,8 @@ Goal: add "prevention". Inference stays off-chain.
 Done when: verified testnet deployment, passing tests, demo script (score, push, gated transfer), gas table, tag `v4-onchain`.
 
 ### Phase 5: Final optimisation and closing gaps
+
+Status (2026-12-01): 5.1-5.4 done. The final tables are in README and `docs/REPORT.docx`; the clean-clone rerun reproduced everything (FINDINGS, Phase 5 entry). 5.5 (`v5-final` tag) waits for the user's review of the report. Phase 4 was dropped from scope; extensions added: the Elliptic test, SHAP (3.3) and the demo website.
 - **5.1 Freeze benchmark.** Final table: paper vs A vs B vs optimised vs extensions; all numbers from `results/`.
 - **5.2 Clean-clone rerun.** Fresh clone and environment; follow README only; fix every gap.
 - **5.3 Write-up.** Introduction, Related Work, Method, Experiments, Replication Findings (Section 3 items, stated neutrally as "we could not reconcile ..." with paper section references), On-chain Layer, Limitations, SDG 16 mapping (target 16.4), References (base paper, component repos).

@@ -328,9 +328,9 @@ def build(author: str = "[Student name]", guide: str = "[Guide name]") -> Path:
         "7,640 benign, while the paper's later counts (15,324 after SMOTE; 12,259 / 3,065 split) need all "
         "7,662 benign. We therefore drop the 829 rows with missing numeric ERC20 values, leaving 9,012 "
         "accounts (7,662 benign, 1,350 suspicious)."),
-        ("Dataset bias. Every one of those 829 rows is suspicious: in this dataset, an account with no token "
-        "activity at all is always labelled suspicious. Keeping them would make detection look easier, "
-        "not better."),
+        ("Dataset bias. Every one of those 829 rows is suspicious: an account whose ERC20 fields are missing "
+        "is always labelled suspicious, while accounts recorded with zero ERC20 transfers are all benign "
+        "(Section 5.6). Keeping the missing rows would make detection look easier, not better."),
         ("Label proxy. In the cleaned data the most-sent-token column is blank for 1,191 suspicious and 0 "
         "benign accounts. The rule 'blank means suspicious' alone scores F1 "
         f"{token['single_column_rule']['pipeline_b_test']['metrics']['f1']:.3f} on our test set. "
@@ -346,7 +346,8 @@ def build(author: str = "[Student name]", guide: str = "[Guide name]") -> Path:
         "paper's default settings (Tables 5-7), then tune each with a GA (population 50, 20 generations, "
         "roulette selection, stratified 5-fold cross-validation from the paper's Section 5). Settings the "
         "paper leaves out (PSO coefficients, GA rates, how PSO positions become a subset, seeds) are logged "
-        "as assumptions in the repository."))
+        "as assumptions in the repository. Everything is implemented in Python with scikit-learn [11], "
+        "imbalanced-learn [12], XGBoost [4] and DEAP [10]."))
     doc.add_heading("4.2 Pipeline B: leakage-safe", 2)
     para(doc, (
         "Split first (stratified 80/20, natural class ratio), then fit the scaler, run PSO and SMOTE on the "
@@ -526,8 +527,9 @@ def build(author: str = "[Student name]", guide: str = "[Guide name]") -> Path:
 
     doc.add_heading("Reproducibility", 1)
     para(doc, (f"All code, configuration, result files and logs of assumptions are at {REPO_URL} "
-               "(tags v1-baseline, v2-optimised). The README lists every command in order. A clean clone, "
-               "rebuilt from scratch with all caches deleted, is part of the final checks."))
+               "(tags v1-baseline, v2-optimised). The README lists every command in order. A fresh clone, "
+               "set up from the README with every cache deleted, reproduced every reported result exactly "
+               "(hyperparameters, confusion matrices and metrics)."))
 
     doc.add_heading("References", 1)
     for i, ref in enumerate(REFERENCES, 1):
@@ -557,7 +559,7 @@ def shap_section(doc: Any, shap: dict[str, Any] | None) -> None:
         "are among the paper's 14 selected features (Table 2)."))
     para(doc, (
         "PSO did not pick 'the most significant features', as the paper claims. In an XGBoost trained on all "
-        f"{a['n_features']} features, the most important feature ({a['ranking'][0]}) is one PSO dropped, and "
+        f"{a['n_features']} features, the most important feature ({a['ranking'][0]['feature']}) is one PSO dropped, and "
         f"PSO's selection carries only {a['share_of_total_on_pso_features']:.0%} of that model's importance. "
         f"Within the final model, {c['features_for_80pct_of_total']} of PSO's {c['pso_selected']} features "
         f"carry 80% of the importance and {c['pso_selected'] - c['pso_features_used']} are never used."))
